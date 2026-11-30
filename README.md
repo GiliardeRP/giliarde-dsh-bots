@@ -4,6 +4,9 @@ Criado por **Giliarde**.
 
 ## Instalação rápida
 
+Repositório: https://github.com/GiliardeRP/giliarde-dsh-bots
+
+
 ```sh
 dsh plugin --profile web add giliarde-dsh-bots
 ```

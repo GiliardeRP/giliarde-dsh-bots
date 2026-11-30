@@ -55,5 +55,13 @@
   "author": "Giliarde",
   "contributors": [
     "Giliarde"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GiliardeRP/giliarde-dsh-bots.git"
+  },
+  "homepage": "https://github.com/GiliardeRP/giliarde-dsh-bots",
+  "bugs": {
+    "url": "https://github.com/GiliardeRP/giliarde-dsh-bots/issues"
+  }
 }
