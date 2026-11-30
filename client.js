@@ -189,10 +189,9 @@ window.__ModuleLoader__.load({
 .bots-messages{padding:18px 20px;gap:12px}
 .bots-msg{max-width:min(760px,90%)}
 .bots-bubble{background:linear-gradient(180deg,#131b27,#101722);border:1px solid var(--b-line);border-radius:4px 16px 16px 16px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:9px 12px;color:#dfe7f2}
-.bots-msg.me .bots-bubble{background:linear-gradient(135deg,#1e4ed8,#0a8fcf);border-color:rgba(120,190,255,.35);border-radius:16px 4px 16px 16px;color:#fff;box-shadow:0 12px 34px rgba(20,80,200,.25)}
+.bots-msg.me .bots-bubble{background:linear-gradient(135deg,#1e4ed8,#0a8fcf);border:0;border-radius:12px;color:#fff;box-shadow:none;padding:7px 10px}
 .bots-msg.system .bots-bubble{background:rgba(245,158,11,.08);border-color:rgba(245,158,11,.24);color:#f4ce8f}
 .bots-msgauthor{color:#8492a8}
-.bots-msg.me .bots-msgauthor{color:rgba(255,255,255,.7)}
 .bots-msgauthor b{color:#dce6f4}
 .bots-msg.me .bots-msgauthor b{color:#fff}
 .bots-msgtext{font-size:13.2px;line-height:1.55}
@@ -250,6 +249,10 @@ window.__ModuleLoader__.load({
 .bots-tracebtn:hover{color:#bfffea;border-color:rgba(62,230,176,.3);background:rgba(62,230,176,.07)}
 .bots-tracechev{font-size:13px;line-height:1;color:#5f6b7d}
 .bots-msg.me .bots-tracebtn{display:none}
+.bots-msg.me .bots-msgfoot{min-height:14px;margin-top:2px;gap:4px}
+.bots-msg.me .bots-msgactions{display:none}
+.bots-msg.me:hover .bots-msgactions,.bots-msg.me:focus-within .bots-msgactions{display:flex}
+.bots-usertime{color:rgba(255,255,255,.72);font-size:10px;line-height:1;margin-left:auto;white-space:nowrap}
 .bots-msgtime{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:2px 7px;border-radius:999px;background:rgba(62,230,176,.06);border:1px solid rgba(62,230,176,.14);color:#9fe6d1;font-size:10.5px;font-weight:600;white-space:nowrap}
 .bots-msg.approval{max-width:min(920px,96%)}
 .bots-approvalmsg{background:linear-gradient(135deg,rgba(245,158,11,.09),rgba(255,255,255,.02));border:1px solid rgba(245,158,11,.3);border-radius:13px;padding:10px 12px;color:#f3d8a2;box-shadow:0 10px 30px rgba(0,0,0,.15)}
@@ -1054,7 +1057,6 @@ window.__ModuleLoader__.load({
         !isMe && !isSystem ? h(Avatar, { value: message.author.avatar, name, size: 28 }) : null,
         h('div', { className: 'bots-bubble', onDoubleClick: () => onReply?.(message) },
           !isMe && !isSystem ? h('div', { className: 'bots-msgauthor' }, h('b', null, name), h('span', null, clock(message.createdAt))) : null,
-          isMe ? h('div', { className: 'bots-msgauthor', style: { justifyContent: 'flex-end' } }, h('span', null, clock(message.createdAt))) : null,
           reply ? h('div', { className: 'bots-reply' }, h('b', null, reply.author?.name ?? 'Mensagem'), h('div', null, String(reply.text ?? '').slice(0, 220))) : null,
           h('div', { className: 'bots-msgtext' }, renderRich(message.text)),
           Array.isArray(message.attachments) && message.attachments.length > 0 ? h('div', { className: 'bots-attach' },
@@ -1087,7 +1089,7 @@ window.__ModuleLoader__.load({
               !isMe && onRetry ? h('button', { className: 'bots-msgaction retry', title: 'Tentar novamente', 'aria-label': 'Tentar novamente', disabled: retryDisabled, onClick: () => onRetry?.(message) }, h(IconReload, { size: 14 })) : null,
               trace ? h('button', { className: 'bots-tracebtn', title: `Rastreamento · ${trace.toolCalls || trace.llmCalls || 0} etapas · ${formatDuration(trace.durationMs)}`, 'aria-label': 'Abrir rastreamento', onClick: () => onTrace?.(message) }, h(IconTrace, { size: 14 })) : null
             ),
-            trace ? h('span', { className: 'bots-msgtime', title: 'Tempo de resposta' }, h(IconClock, { size: 11 }), formatDuration(trace.durationMs)) : null
+            isMe ? h('span', { className: 'bots-usertime' }, clock(message.createdAt)) : trace ? h('span', { className: 'bots-msgtime', title: 'Tempo de resposta' }, h(IconClock, { size: 11 }), formatDuration(trace.durationMs)) : null
           ) : null
         ),
         preview ? h(FilePreviewModal, { item: preview, onClose: () => setPreview(null) }) : null
