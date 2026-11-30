@@ -249,9 +249,9 @@ window.__ModuleLoader__.load({
 .bots-tracebtn:hover{color:#bfffea;border-color:rgba(62,230,176,.3);background:rgba(62,230,176,.07)}
 .bots-tracechev{font-size:13px;line-height:1;color:#5f6b7d}
 .bots-msg.me .bots-tracebtn{display:none}
-.bots-msg.me .bots-msgfoot{min-height:14px;margin-top:2px;gap:4px}
-.bots-msg.me .bots-msgactions{display:none}
-.bots-msg.me:hover .bots-msgactions,.bots-msg.me:focus-within .bots-msgactions{display:flex}
+.bots-msg.me .bots-msgfoot{min-height:24px;margin-top:2px;gap:4px}
+.bots-msg.me .bots-msgactions{display:flex;visibility:hidden;opacity:0;pointer-events:none}
+.bots-msg.me:hover .bots-msgactions,.bots-msg.me:focus-within .bots-msgactions{visibility:visible;opacity:1;pointer-events:auto}
 .bots-usertime{color:rgba(255,255,255,.72);font-size:10px;line-height:1;margin-left:auto;white-space:nowrap}
 .bots-msgtime{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:2px 7px;border-radius:999px;background:rgba(62,230,176,.06);border:1px solid rgba(62,230,176,.14);color:#9fe6d1;font-size:10.5px;font-weight:600;white-space:nowrap}
 .bots-msg.approval{max-width:min(920px,96%)}
