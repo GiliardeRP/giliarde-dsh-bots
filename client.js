@@ -316,7 +316,10 @@ window.__ModuleLoader__.load({
 .bots-previewtext{max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0a1019;border:1px solid var(--b-line2);border-radius:10px;padding:12px;color:#dbe7f5;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}
 .bots-previewempty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:180px;background:#0a1019;border:1px dashed var(--b-line);border-radius:10px;color:#8fa0b7;padding:24px;text-align:center}
 .bots-previewfoot{display:flex;justify-content:flex-end;margin-top:10px}
+.bots-chat{position:relative}
 .bots-chatbody{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.bots-dropzone{position:absolute;inset:8px;z-index:12;border:2px dashed rgba(62,230,176,.55);border-radius:14px;background:rgba(5,10,16,.82);backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:#bfffea;text-align:center;pointer-events:none}
+.bots-dropzone b{font-size:15px}.bots-dropzone span{font-size:11.5px;color:#8fa0b7;max-width:300px}
 .bots-jump{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:6;width:36px;height:36px;border-radius:50%;border:1px solid rgba(62,230,176,.35);background:rgba(9,15,24,.92);color:#bfffea;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);backdrop-filter:blur(10px)}
 .bots-jump:hover{background:rgba(62,230,176,.15);border-color:rgba(62,230,176,.6)}
 .bots-stopbtn{appearance:none;width:24px;height:24px;border:1px solid rgba(255,107,107,.35);background:rgba(255,107,107,.10);color:#ff6b6b;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;margin-left:5px}
@@ -1133,7 +1136,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ChatComposer({ placeholder, onSend, disabled, reply, onCancelReply, mentionOptions, onUpload, quick, permission, draft }) {
+    function ChatComposer({ placeholder, onSend, disabled, reply, onCancelReply, mentionOptions, onUpload, quick, permission, draft, droppedFiles }) {
       const [text, setText] = useState('')
       const [attachments, setAttachments] = useState([])
       const [uploading, setUploading] = useState(false)
@@ -1169,6 +1172,11 @@ window.__ModuleLoader__.load({
         setMentionDismissed(false)
         requestAnimationFrame(() => ref.current?.focus())
       }, [draft?.nonce])
+      useEffect(() => {
+        if (!droppedFiles?.nonce || !droppedFiles.files?.length) return
+        void uploadFiles(droppedFiles.files)
+        requestAnimationFrame(() => ref.current?.focus())
+      }, [droppedFiles?.nonce])
       useEffect(() => {
         const el = ref.current
         if (!el) return
@@ -1410,6 +1418,9 @@ window.__ModuleLoader__.load({
       const [reply, setReply] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
       const [atBottom, setAtBottom] = useState(true)
+      const [droppedFiles, setDroppedFiles] = useState(null)
+      const [dragActive, setDragActive] = useState(false)
+      const dragDepth = useRef(0)
       const [, setTick] = useState(0)
       const listRef = useRef(null)
       function scrollToBottom() {
@@ -1427,7 +1438,35 @@ window.__ModuleLoader__.load({
         const timer = setInterval(() => setTick((value) => value + 1), 1000)
         return () => clearInterval(timer)
       }, [typing])
-      return h('div', { className: 'bots-chat' },
+      function hasFileDrag(event) {
+        return Array.from(event.dataTransfer?.types ?? []).includes('Files')
+      }
+      function onDragEnter(event) {
+        if (!hasFileDrag(event)) return
+        event.preventDefault()
+        dragDepth.current += 1
+        setDragActive(true)
+      }
+      function onDragOver(event) {
+        if (!hasFileDrag(event)) return
+        event.preventDefault()
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+      }
+      function onDragLeave(event) {
+        if (!hasFileDrag(event)) return
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) setDragActive(false)
+      }
+      function onDrop(event) {
+        if (!hasFileDrag(event)) return
+        event.preventDefault()
+        dragDepth.current = 0
+        setDragActive(false)
+        const files = Array.from(event.dataTransfer?.files ?? [])
+        if (files.length > 0) setDroppedFiles({ files, nonce: Date.now() })
+      }
+      return h('div', { className: 'bots-chat', onDragEnter, onDragOver, onDragLeave, onDrop },
+        dragActive ? h('div', { className: 'bots-dropzone' }, h(IconUpload, { size: 28 }), h('b', null, 'Solte para anexar'), h('span', null, 'Imagens e arquivos entram como anexo no campo.')) : null,
         h('div', { className: 'bots-chatbody' },
         h('div', { className: 'bots-messages', ref: listRef, onScroll: (event) => { const el = event.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48) } },
           messages.length === 0 ? h('div', { className: 'bots-empty', style: { padding: 24 } },
@@ -1459,7 +1498,7 @@ window.__ModuleLoader__.load({
         ),
         !atBottom && messages.length > 0 ? h('button', { className: 'bots-jump', onClick: scrollToBottom, title: 'Ir para as últimas mensagens', 'aria-label': 'Ir para as últimas mensagens' }, h(IconChevronDown, { size: 18 })) : null
         ),
-        h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft })
+        h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles })
       )
     }
 

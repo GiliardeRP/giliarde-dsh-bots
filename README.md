@@ -27,6 +27,7 @@ O relatório de entrega, evidências e limitações está em
 - somente leitura bloqueia escrita/bash e responde o motivo;
 - campo de texto cresce até 160 px, com **+**, anexo, menção e permissões dentro do input;
 - **digitar com a conversa aberta já escreve no campo**, sem precisar clicar nele;
+- **arrastar e soltar arquivos** no chat ou grupo já adiciona como anexo;
 - **tempo de resposta visível** em cada resposta do bot;
 - ações das mensagens só aparecem no hover; editar/reenviar e tentar novamente;
 - seta flutuante volta ao fim do chat;
