@@ -364,6 +364,15 @@ window.__ModuleLoader__.load({
 .bots-filelink{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.045);border:1px solid var(--b-line);border-radius:9px;padding:7px 9px;color:#cfe0f5;text-decoration:none;font-size:12px}
 .bots-filelink:hover{background:rgba(62,230,176,.08);border-color:rgba(62,230,176,.3)}
 .bots-filelink small{color:#7c8ba1}
+.bots-filecard{appearance:none;display:flex;align-items:center;gap:9px;min-width:min(250px,100%);max-width:360px;background:rgba(255,255,255,.05);border:1px solid var(--b-line);border-radius:11px;padding:8px 10px;color:#dbe7f5;text-align:left;cursor:pointer;font:inherit}
+.bots-filecard:hover{background:rgba(62,230,176,.08);border-color:rgba(62,230,176,.3)}
+.bots-filecardicon{width:34px;height:34px;border-radius:8px;background:rgba(62,230,176,.08);color:#9fe6d1;display:flex;align-items:center;justify-content:center;flex:0 0 34px}
+.bots-filecardtext{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.bots-filecardtext b{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bots-filecardtext small{font-size:10.5px;color:#8492a8}
+.bots-previewpdf{width:100%;height:60vh;border:1px solid var(--b-line2);border-radius:10px;background:#fff}
+.bots-previewaudio{display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 16px;background:#0a1019;border:1px solid var(--b-line2);border-radius:10px}
+.bots-previewaudio audio{width:min(520px,100%)}
 .bots-attach{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px;align-items:flex-start}
 .bots-typingtask{color:#bfffea;font-weight:500;margin-left:5px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
 .bots-typingelapsed{color:#6f8097;margin-left:4px;font-size:10px;white-space:nowrap}
@@ -439,6 +448,13 @@ window.__ModuleLoader__.load({
       if (diff < 3600000) return `${Math.floor(diff / 60000)}min`
       if (diff < 86400000) return `${Math.floor(diff / 3600000)}h`
       return new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+    }
+
+    function formatBytes(value) {
+      const n = Number(value) || 0
+      if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`
+      if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+      return `${n} B`
     }
 
     function clock(ts) {
@@ -984,10 +1000,14 @@ window.__ModuleLoader__.load({
       if (!item) return null
       const isImage = item.kind === 'image'
       const isText = item.kind === 'text' || item.text != null
+      const media = String(item.mediaType ?? '')
+      const name = String(item.name ?? '')
+      const isPdf = /pdf/iu.test(media) || /\.pdf$/iu.test(name)
+      const isAudio = /^audio\//iu.test(media) || /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/iu.test(name)
       const href = downloadHref(item.url)
       return h(Modal, { title: item.name ?? 'Arquivo', onClose, wide: true },
         h('div', { className: 'bots-previewmeta' }, h('span', null, item.author ? `${item.author} · ` : ''), h('span', { className: 'bots-hint' }, `${item.kind === 'image' ? 'Imagem' : isText ? 'Texto' : 'Arquivo'}${item.size ? ` · ${Math.max(1, Math.round(item.size / 1024))} KB` : ''}`)),
-        isImage && sourceUrl ? h('div', { className: 'bots-previewimage' }, h('img', { src: sourceUrl, alt: item.name ?? '' })) : isText ? h('pre', { className: 'bots-previewtext' }, error ? `Erro ao abrir: ${error}` : text ?? 'Carregando…') : h('div', { className: 'bots-previewempty' }, h(IconFile, { size: 34 }), h('b', null, item.name ?? 'Arquivo'), h('span', { className: 'bots-hint' }, 'Pré-visualização não disponível para este tipo. Baixe para abrir no aplicativo.'))
+        isImage && sourceUrl ? h('div', { className: 'bots-previewimage' }, h('img', { src: sourceUrl, alt: item.name ?? '' })) : isPdf && sourceUrl ? h('iframe', { className: 'bots-previewpdf', src: sourceUrl, title: name || 'PDF' }) : isAudio && sourceUrl ? h('div', { className: 'bots-previewaudio' }, h('audio', { controls: true, src: sourceUrl }), h('span', { className: 'bots-hint' }, 'Áudio — use o player acima ou baixe o arquivo.')) : isText ? h('pre', { className: 'bots-previewtext' }, error ? `Erro ao abrir: ${error}` : text ?? 'Carregando…') : h('div', { className: 'bots-previewempty' }, h(IconFile, { size: 34 }), h('b', null, item.name ?? 'Arquivo'), h('span', { className: 'bots-hint' }, 'Pré-visualização não disponível para este tipo. Baixe para abrir no aplicativo.'))
         , h('div', { className: 'bots-previewfoot' },
           href ? h('a', { className: 'bots-libdownload', href, download: item.name ?? 'arquivo', onClick: (event) => event.stopPropagation() }, h(IconDown, { size: 13 }), 'Baixar') : h('button', { className: 'bots-libdownload', onClick: () => triggerTextDownload(item.name, text ?? item.text ?? '') }, h(IconDown, { size: 13 }), 'Baixar')
         )
@@ -1078,10 +1098,11 @@ window.__ModuleLoader__.load({
                 onError: (e) => { e.currentTarget.style.display = 'none' },
                 onClick: () => setPreview(previewItem)
               })
-              return h('a', { key: item.id ?? item.url, className: 'bots-filelink', href: item.url, onClick: (event) => { event.preventDefault(); setPreview(previewItem) }, title: 'Abrir arquivo' },
-                h(IconFile, { size: 15 }),
-                h('span', null, name),
-                h('small', null, item.size ? `${Math.max(1, Math.round(item.size / 1024))} KB` : '')
+              const ext = (/\.([a-z0-9]{2,6})$/iu.exec(name)?.[1] ?? '').toUpperCase()
+              const mediaLabel = /pdf/iu.test(mediaType) || ext === 'PDF' ? 'PDF' : /^audio\//iu.test(mediaType) ? 'Áudio' : /^text\//iu.test(mediaType) || ['TXT','MD','CSV','JSON','LOG'].includes(ext) ? 'Texto' : ext || 'Arquivo'
+              return h('button', { key: item.id ?? item.url, className: 'bots-filecard', onClick: () => setPreview(previewItem), title: `Abrir ${name}` },
+                h('span', { className: 'bots-filecardicon' }, h(IconFile, { size: 18 })),
+                h('span', { className: 'bots-filecardtext' }, h('b', { title: name }, name), h('small', null, `${mediaLabel}${item.size ? ` · ${formatBytes(item.size)}` : ''}`))
               )
             })
           ) : null,
@@ -1354,7 +1375,7 @@ window.__ModuleLoader__.load({
       function send() {
         const value = text.trim()
         if ((!value && attachments.length === 0) || disabled || uploading) return
-        onSend(value || '(anexo)', reply, attachments)
+        onSend(value, reply, attachments)
         setText('')
         setAttachments([])
       }

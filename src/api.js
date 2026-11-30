@@ -661,8 +661,8 @@ export class BotsApi {
     const bot = this.store.getBot(id)
     if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
     const attachments = this.attachmentsFromBody(body)
-    const text = asString(body.text, 12000, '') || (attachments.length ? '(anexo)' : '')
-    if (!text) return sendJson(res, 400, { ok: false, error: 'mensagem vazia' })
+    const text = asString(body.text, 12000, '')
+    if (!text && attachments.length === 0) return sendJson(res, 400, { ok: false, error: 'mensagem vazia' })
     if (this.runner.killSwitch) return sendJson(res, 409, { ok: false, error: 'kill switch ativo' })
     const chatKey = chatKeyForBot(bot.id)
     const human = this.store.addMessage(defaultMessage({
@@ -916,8 +916,8 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
     const group = this.store.getGroup(id)
     if (!group) return sendJson(res, 404, { ok: false, error: 'grupo não encontrado' })
     const attachments = this.attachmentsFromBody(body)
-    const text = asString(body.text, 12000, '') || (attachments.length ? '(anexo)' : '')
-    if (!text) return sendJson(res, 400, { ok: false, error: 'mensagem vazia' })
+    const text = asString(body.text, 12000, '')
+    if (!text && attachments.length === 0) return sendJson(res, 400, { ok: false, error: 'mensagem vazia' })
     if (this.runner.killSwitch) return sendJson(res, 409, { ok: false, error: 'kill switch ativo' })
     if (group.paused && body.resume === true) this.groups.resumeGroup(id)
     const currentGroup = this.store.getGroup(id) ?? group
