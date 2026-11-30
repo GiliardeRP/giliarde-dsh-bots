@@ -1,0 +1,14 @@
+# DSH Bots bundle. The Host row owns the store, agent runner, X11 desktop,
+# authenticated HTTP/SSE API and computer-use tools; the package's dsh.client
+# section mounts the React panel in the sidebar; there is no conversation tab.
+- insert:
+    - id: bots
+      name: '@local/dsh-bots'
+      config:
+        # dataRoot: ~/.dsh/bots (padrão)
+        # browserCommand: "google-chrome --no-sandbox" (padrão: DSH_BOTS_BROWSER, CHROME_PATH ou google-chrome)
+        geometry: 1920x1080
+        turnTimeoutMs: 600000
+        lockIdleTimeoutMs: 120000
+        lockWaitTimeoutMs: 180000
+        desktopIdleStopMs: 120000

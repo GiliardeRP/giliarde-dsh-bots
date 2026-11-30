@@ -1,0 +1,59 @@
+{
+  "name": "@local/dsh-bots",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Autonomous bots, group chats, routines, inter-bot network and real X11 computer use inside DSH.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "INSTALACAO.md",
+    "AUTHORS.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "bots",
+    "agents",
+    "x11",
+    "computer-use"
+  ],
+  "engines": {
+    "dsh": ">=0.2.1-rc.2"
+  },
+  "scripts": {
+    "pack": "npm pack --pack-destination dist",
+    "build:public": "node scripts/build-public.mjs"
+  },
+  "author": "Giliarde",
+  "contributors": [
+    "Giliarde"
+  ]
+}

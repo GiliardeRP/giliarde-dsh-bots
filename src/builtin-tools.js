@@ -1,0 +1,309 @@
+import { spawn } from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { truncate } from './util.js'
+
+function run(command, args, options = {}) {
+  return new Promise((resolve) => {
+    let child
+    try {
+      child = spawn(command, args, {
+        cwd: options.cwd,
+        env: { ...process.env, ...(options.env ?? {}) },
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+    } catch (error) {
+      resolve({ code: -1, stdout: '', stderr: String(error) })
+      return
+    }
+    const out = []
+    const err = []
+    let bytes = 0
+    const cap = options.maxBytes ?? 300000
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGKILL')
+      resolve({ code: -1, stdout: Buffer.concat(out).toString('utf8'), stderr: `timeout após ${options.timeoutMs ?? 120000}ms` })
+    }, options.timeoutMs ?? 120000)
+    timer.unref?.()
+    const signal = options.signal
+    const abort = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.kill('SIGKILL')
+      resolve({ code: -1, stdout: Buffer.concat(out).toString('utf8'), stderr: 'cancelado' })
+    }
+    if (signal) {
+      if (signal.aborted) return abort()
+      signal.addEventListener('abort', abort, { once: true })
+    }
+    child.stdout.on('data', (chunk) => {
+      bytes += chunk.length
+      if (bytes > cap) {
+        child.kill('SIGKILL')
+        return
+      }
+      out.push(chunk)
+    })
+    child.stderr.on('data', (chunk) => {
+      if (bytes < cap) {
+        bytes += chunk.length
+        err.push(chunk)
+      }
+    })
+    child.on('error', (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ code: -1, stdout: Buffer.concat(out).toString('utf8'), stderr: String(error) })
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ code: code ?? -1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') })
+    })
+  })
+}
+
+function textOutput() {
+  return {
+    schema: { type: 'object', additionalProperties: true },
+    render(_args, value) {
+      return [{ type: 'text', text: String(value?.text ?? '') }]
+    }
+  }
+}
+
+function obj(properties = {}, required = []) {
+  return { type: 'object', properties, required, additionalProperties: false }
+}
+
+function resolvePath(bot, cwd, input) {
+  const raw = String(input ?? '.').trim() || '.'
+  const base = bot?.workspace ?? cwd
+  return path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(base, raw)
+}
+
+export function createBuiltinTools({ ctx, bot, workspace, runner, store }) {
+  const tools = []
+
+  tools.push({
+    name: 'bash',
+    description: 'Run a bash command on this Ubuntu server. Each call is a fresh shell. Use workdir for a subdirectory of the bot workspace. Long output is truncated.',
+    parameters: obj({
+      command: { type: 'string', description: 'Command to run with bash -lc.' },
+      workdir: { type: 'string', description: 'Optional working directory relative to the bot workspace.' },
+      timeoutMs: { type: 'number', description: 'Optional timeout in milliseconds (default 120000).' }
+    }, ['command']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const command = String(args.command ?? '')
+      if (!command.trim()) return { text: 'comando vazio' }
+      const cwd = resolvePath(bot, workspace, args.workdir ?? '.')
+      const result = await run('/bin/bash', ['-lc', command], {
+        cwd,
+        signal: exec.signal,
+        timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || 120000)),
+        maxBytes: 400000
+      })
+      let text = `exit=${result.code}\n--- stdout ---\n${truncate(result.stdout, 30000)}\n--- stderr ---\n${truncate(result.stderr, 12000)}`
+      if (/sudo.*(?:password|senha)|(?:a |is a )?password is required|no tty present|terminal is required/iu.test(result.stderr)) {
+        text += '\n\nAÇÃO NECESSÁRIA: o comando pediu senha de sudo. Avise o usuário e peça para abrir o botão de permissões (escudo) ao lado do @, selecionar Root e informar a senha sudo.'
+      } else if (/permission denied|authentication failed|not logged in|login required|access denied/iu.test(result.stderr)) {
+        text += '\n\nAÇÃO NECESSÁRIA: a máquina negou acesso. Avise o usuário, explique qual credencial/login é necessário e não invente a senha.'
+      }
+      return { text, exitCode: result.code }
+    }
+  })
+
+  tools.push({
+    name: 'read',
+    description: 'Read a UTF-8 text file from the bot workspace or an absolute path.',
+    parameters: obj({
+      path: { type: 'string' },
+      offset: { type: 'number' },
+      limit: { type: 'number' }
+    }, ['path']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const file = resolvePath(bot, workspace, args.path)
+      const raw = await fs.readFile(file, 'utf8')
+      const lines = raw.split('\n')
+      const offset = Math.max(1, Number(args.offset) || 1)
+      const limit = Math.min(2000, Math.max(1, Number(args.limit) || 400))
+      const selected = lines.slice(offset - 1, offset - 1 + limit).join('\n')
+      return { text: `Arquivo: ${file}\n${selected}` }
+    }
+  })
+
+  tools.push({
+    name: 'write',
+    description: 'Write (create or overwrite) a UTF-8 text file in the bot workspace or an absolute path. Creates parent directories.',
+    parameters: obj({
+      path: { type: 'string' },
+      content: { type: 'string' }
+    }, ['path', 'content']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const file = resolvePath(bot, workspace, args.path)
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await fs.writeFile(file, String(args.content ?? ''), 'utf8')
+      return { text: `Escrito: ${file} (${String(args.content ?? '').length} caracteres)` }
+    }
+  })
+
+  tools.push({
+    name: 'edit',
+    description: 'Replace one exact text occurrence in a file. Use read first. oldText must be unique.',
+    parameters: obj({
+      path: { type: 'string' },
+      oldText: { type: 'string' },
+      newText: { type: 'string' }
+    }, ['path', 'oldText', 'newText']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const file = resolvePath(bot, workspace, args.path)
+      const raw = await fs.readFile(file, 'utf8')
+      const oldText = String(args.oldText ?? '')
+      if (!oldText) throw new Error('oldText vazio')
+      const index = raw.indexOf(oldText)
+      if (index < 0) throw new Error('oldText não encontrado no arquivo')
+      if (raw.indexOf(oldText, index + oldText.length) >= 0) throw new Error('oldText aparece mais de uma vez; seja mais específico')
+      const next = raw.slice(0, index) + String(args.newText ?? '') + raw.slice(index + oldText.length)
+      await fs.writeFile(file, next, 'utf8')
+      return { text: `Editado: ${file}` }
+    }
+  })
+
+  tools.push({
+    name: 'glob',
+    description: 'List files matching a glob pattern (ripgrep syntax) inside the bot workspace.',
+    parameters: obj({
+      pattern: { type: 'string' },
+      path: { type: 'string' }
+    }, ['pattern']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const cwd = resolvePath(bot, workspace, args.path ?? '.')
+      const result = await run('rg', ['--files', '-g', String(args.pattern ?? '*')], { cwd, signal: exec.signal, timeoutMs: 30000 })
+      return { text: result.stdout.trim() || `(nenhum arquivo para ${args.pattern})` }
+    }
+  })
+
+  tools.push({
+    name: 'grep',
+    description: 'Search text with ripgrep inside the bot workspace (or an absolute path). Returns matching lines with numbers.',
+    parameters: obj({
+      pattern: { type: 'string' },
+      path: { type: 'string' },
+      glob: { type: 'string' }
+    }, ['pattern']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const cwd = resolvePath(bot, workspace, args.path ?? '.')
+      const argv = ['-n', '--no-heading', '-S']
+      if (args.glob) argv.push('-g', String(args.glob))
+      argv.push(String(args.pattern ?? ''))
+      const result = await run('rg', argv, { cwd, signal: exec.signal, timeoutMs: 60000 })
+      return { text: truncate(result.stdout.trim() || '(sem correspondências)', 30000) }
+    }
+  })
+
+  tools.push({
+    name: 'web_search',
+    description: 'Search the web and return titles, URLs and snippets. Use it for current facts; cite the URLs.',
+    parameters: obj({
+      query: { type: 'string' },
+      maxResults: { type: 'number' }
+    }, ['query']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const web = ctx.get('web')
+      if (!web) throw new Error('serviço web não disponível')
+      const result = await web.search({ query: String(args.query ?? ''), maxResults: Math.min(10, Math.max(1, Number(args.maxResults) || 6)) }, exec.signal)
+      const lines = []
+      if (result.content) lines.push(result.content, '')
+      for (const source of result.sources ?? []) {
+        lines.push(`- ${source.title ?? source.url}\n  ${source.url}${source.snippet ? `\n  ${source.snippet}` : ''}`)
+      }
+      return { text: lines.join('\n') || '(sem resultados)' }
+    }
+  })
+
+  tools.push({
+    name: 'web_fetch',
+    description: 'Fetch one HTTP(S) URL and return its text/html content.',
+    parameters: obj({ url: { type: 'string' } }, ['url']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const web = ctx.get('web')
+      if (!web) throw new Error('serviço web não disponível')
+      const result = await web.fetch({ url: String(args.url ?? '') }, exec.signal)
+      const content = result.body?.content ?? ''
+      return { text: `HTTP ${result.statusCode} ${result.url}${result.truncated ? ' (truncado)' : ''}\n\n${truncate(content, 30000)}` }
+    }
+  })
+
+  tools.push({
+    name: 'list_bots',
+    description: 'List the other bots in DSH: id, name, description, status and whether they can manage bots.',
+    parameters: obj({}),
+    output: textOutput(),
+    async execute() {
+      const bots = store.listBots().filter((item) => item.id !== bot.id)
+      const text = bots.length === 0
+        ? 'Nenhum outro bot cadastrado.'
+        : bots.map((item) => `- ${item.name} (id ${item.id}) · ${item.status?.status ?? (item.paused ? 'pausado' : 'ocioso')} · ${item.description || 'sem descrição'}${item.canManage ? ' · gestor' : ''}`).join('\n')
+      return { text }
+    }
+  })
+
+  tools.push({
+    name: 'send_bot_message',
+    description: 'Send a direct message to another bot outside groups. Set wait=true to wait for the reply and receive it in this tool result; otherwise the message is queued and the reply appears in the bot network.',
+    parameters: obj({
+      to: { type: 'string', description: 'Bot name or id.' },
+      text: { type: 'string' },
+      wait: { type: 'boolean' }
+    }, ['to', 'text']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const target = runner.botByName(args.to)
+      if (!target) throw new Error(`bot não encontrado: ${args.to}`)
+      if (target.id === bot.id) throw new Error('não envie mensagem para você mesmo')
+      const text = String(args.text ?? '').slice(0, 8000)
+      if (!text.trim()) throw new Error('mensagem vazia')
+      const reply = await runner.sendInterbot(bot, target, text, { wait: args.wait === true, signal: exec.signal })
+      if (reply) return { text: `Resposta de ${target.name}:\n${reply}` }
+      return { text: `Mensagem enviada para ${target.name}. A resposta aparecerá na rede de bots.` }
+    }
+  })
+
+  tools.push({
+    name: 'create_bot',
+    description: 'Create a new bot. Only a bot with canManage=true (gestor) can use this. Returns the new bot id/name.',
+    parameters: obj({
+      name: { type: 'string' },
+      description: { type: 'string' },
+      personality: { type: 'string' },
+      computer_use: { type: 'boolean' }
+    }, ['name']),
+    output: textOutput(),
+    async execute(args) {
+      if (!bot.canManage) throw new Error('este bot não é gestor; ative "Pode gerenciar outros bots" na configuração dele')
+      const created = runner.createManagedBot(bot, {
+        name: args.name,
+        description: args.description,
+        personality: args.personality,
+        computerUse: args.computer_use === true
+      })
+      return { text: `Bot criado: ${created.name} (id ${created.id}). Use send_bot_message para falar com ele.` }
+    }
+  })
+
+  return tools
+}

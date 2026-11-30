@@ -1,0 +1,1012 @@
+import fs from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { constants as fsConstants } from 'node:fs'
+import path from 'node:path'
+import { asString, asStringArray, now, redact, safeJson, toInt } from './util.js'
+import { chatKeyForBot, chatKeyForGroup, defaultBot, defaultGroup, defaultMessage, defaultRoutine } from './store.js'
+import { nextRunAt as nextRoutineRun } from './routines.js'
+
+const MAX_BODY_BYTES = 16 * 1024 * 1024
+
+const TOOL_NAMES = [
+  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'create_bot',
+  'computer_screenshot', 'computer_mouse', 'computer_type', 'computer_key', 'computer_scroll',
+  'computer_open_app', 'computer_windows', 'computer_wait', 'computer_release'
+]
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff'
+  })
+  res.end(body)
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(text)
+}
+
+function sudoNoPassword() {
+  return new Promise((resolve) => {
+    const child = spawn('sudo', ['-n', 'true'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let stderr = ''
+    const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {} ; resolve({ ok: false, error: 'sudo timeout' }) }, 10000)
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8').slice(0, 500) })
+    child.on('error', (error) => { clearTimeout(timer); resolve({ ok: false, error: error.message }) })
+    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, error: stderr.trim() }) })
+  })
+}
+
+function sudoWithPassword(password) {
+  return new Promise((resolve) => {
+    const child = spawn('sudo', ['-S', '-p', '', '-v'], { stdio: ['pipe', 'ignore', 'pipe'] })
+    let stderr = ''
+    const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {} ; resolve({ ok: false, error: 'sudo timeout' }) }, 15000)
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8').slice(0, 500) })
+    child.on('error', (error) => { clearTimeout(timer); resolve({ ok: false, error: error.message }) })
+    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, error: stderr.trim() }) })
+    child.stdin.end(`${password}\n`)
+  })
+}
+
+async function readBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) throw new Error('corpo da requisição grande demais')
+    chunks.push(chunk)
+  }
+  if (chunks.length === 0) return {}
+  const raw = Buffer.concat(chunks).toString('utf8')
+  if (!raw.trim()) return {}
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new Error('JSON inválido')
+  }
+}
+
+function sameOrigin(req) {
+  const origin = req.headers.origin
+  if (!origin) return true
+  try {
+    return new URL(origin).host === req.headers.host
+  } catch {
+    return false
+  }
+}
+
+function admitted(ctx, req, res) {
+  if (!sameOrigin(req)) {
+    sendText(res, 403, 'forbidden origin')
+    return false
+  }
+  try {
+    const admission = ctx.connection.admit(req)
+    if (admission && 'rejection' in admission) {
+      sendText(res, admission.rejection, admission.rejection === 401 ? 'unauthorized' : 'forbidden')
+      return false
+    }
+    return true
+  } catch {
+    sendText(res, 401, 'unauthorized')
+    return false
+  }
+}
+
+function normalizeAvatar(value, fallbackName, fallbackId) {
+  if (value && typeof value === 'object') {
+    if (value.kind === 'data' && typeof value.dataUrl === 'string' && value.dataUrl.startsWith('data:image/') && value.dataUrl.length < 400000) {
+      return { kind: 'data', dataUrl: value.dataUrl }
+    }
+    if (value.kind === 'initials') {
+      return {
+        kind: 'initials',
+        color: typeof value.color === 'string' && /^#[0-9a-f]{6}$/iu.test(value.color) ? value.color : '#4f8cff',
+        initials: asString(value.initials, 3, fallbackName.slice(0, 2).toUpperCase())
+      }
+    }
+  }
+  return { kind: 'initials', color: '#4f8cff', initials: String(fallbackName || '?').slice(0, 2).toUpperCase() }
+}
+
+function sanitizeModel(value) {
+  const provider = asString(value?.provider, 120, 'deepseek-official')
+  const model = asString(value?.model, 160, 'deepseek-flash')
+  const reasoningEffort = asString(value?.reasoningEffort, 40, '')
+  return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+}
+
+function sanitizeBotInput(input) {
+  return {
+    name: asString(input?.name, 120, 'Novo bot'),
+    description: asString(input?.description, 600, ''),
+    personality: asString(input?.personality, 6000, ''),
+    model: sanitizeModel(input?.model),
+    disabledTools: asStringArray(input?.disabledTools, 80, 80),
+    computerUse: input?.computerUse !== false,
+    canManage: input?.canManage === true,
+    accessMode: input?.accessMode === 'full' ? 'full' : 'confirm',
+    turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 1800000),
+    autonomy: input?.autonomy === 'proactive' ? 'proactive' : 'on_call',
+    limits: {
+      maxSteps: toInt(input?.limits?.maxSteps, 24, 1, 200),
+      maxTokensHour: toInt(input?.limits?.maxTokensHour, 250000, 1000, 100000000),
+      maxTokensDay: toInt(input?.limits?.maxTokensDay, 1000000, 1000, 1000000000)
+    }
+  }
+}
+
+function publicBot(bot, runner) {
+  if (!bot) return null
+  const status = runner.statusFor(bot)
+  return {
+    ...bot,
+    status,
+    cost: runner.costFor(bot.id),
+    memoryCount: 0
+  }
+}
+
+function publicGroup(group) {
+  return group ? { ...group } : null
+}
+
+function sseHead(res) {
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-cache, no-transform',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+    'x-content-type-options': 'nosniff'
+  })
+  res.write('retry: 1500\n\n')
+}
+
+function sseSend(res, data) {
+  try {
+    res.write(`data: ${JSON.stringify(data)}\n\n`)
+  } catch {}
+}
+
+export class BotsApi {
+  constructor({ ctx, store, runner, groups, desktop, confirmations, config, logger }) {
+    this.ctx = ctx
+    this.store = store
+    this.runner = runner
+    this.groups = groups
+    this.desktop = desktop
+    this.confirmations = confirmations
+    this.config = config
+    this.logger = logger
+    this.clients = new Set()
+    this.desktopClients = new Set()
+    this.desktopTimer = null
+    this.broadcast = (event) => this.broadcastEvent(event)
+  }
+
+  register() {
+    const disposers = []
+    disposers.push(this.ctx.webServer.register({
+      kind: 'prefix',
+      path: '/bots-api',
+      handler: (req, res) => this.handle(req, res)
+    }))
+    return () => {
+      for (const dispose of disposers) {
+        try { dispose() } catch {}
+      }
+      for (const res of this.clients) {
+        try { res.end() } catch {}
+      }
+      for (const res of this.desktopClients) {
+        try { res.end() } catch {}
+      }
+      this.clients.clear()
+      this.desktopClients.clear()
+      if (this.desktopTimer) {
+        clearInterval(this.desktopTimer)
+        this.desktopTimer = null
+      }
+    }
+  }
+
+  broadcastEvent(event) {
+    for (const res of this.clients) sseSend(res, event)
+  }
+
+  async handle(req, res) {
+    if (!admitted(this.ctx, req, res)) return
+    const url = new URL(req.url, 'http://localhost')
+    const pathname = url.pathname
+    try {
+      if (pathname === '/bots-api/events') return this.handleEvents(req, res)
+      if (pathname === '/bots-api/desktop/stream') return this.handleDesktopStream(req, res)
+      if (req.method === 'GET' && pathname === '/bots-api/bootstrap') return sendJson(res, 200, await this.bootstrap())
+      if (req.method === 'GET' && pathname === '/bots-api/desktop') return sendJson(res, 200, { desktop: this.desktop.state(), kill: this.runner.killSwitch })
+      if (req.method === 'GET' && pathname === '/bots-api/audit') {
+        const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get('limit')) || 200))
+        return sendJson(res, 200, {
+          audit: this.store.state.audit.slice(-limit).reverse(),
+          actions: this.store.state.actions.slice(-Math.min(limit, 300)).reverse(),
+          approvals: this.confirmations.list()
+        })
+      }
+      if (req.method === 'GET' && pathname === '/bots-api/present-download') {
+        return this.presentedDownload(req, res)
+      }
+      if (req.method === 'GET' && pathname.startsWith('/bots-api/artifacts/')) {
+        return this.handleArtifact(pathname.slice('/bots-api/artifacts/'.length), res, new URL(req.url, 'http://x').searchParams.get('download') === '1')
+      }
+      if (req.method === 'GET' && pathname.startsWith('/bots-api/uploads/')) {
+        return this.handleUpload(pathname.slice('/bots-api/uploads/'.length), res, new URL(req.url, 'http://x').searchParams.get('download') === '1')
+      }
+      const memoryMatch = /^\/bots-api\/bots\/([^/]+)\/memories$/u.exec(pathname)
+      if (req.method === 'GET' && memoryMatch) {
+        const bot = this.store.getBot(memoryMatch[1])
+        if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+        return sendJson(res, 200, { ok: true, memories: this.store.getMemories(bot.id) })
+      }
+      const routineMatch = /^\/bots-api\/bots\/([^/]+)\/routines$/u.exec(pathname)
+      if (req.method === 'GET' && routineMatch) {
+        const bot = this.store.getBot(routineMatch[1])
+        if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+        return sendJson(res, 200, { ok: true, routines: this.store.listRoutines(bot.id) })
+      }
+      if (req.method !== 'POST') return sendText(res, 405, 'method not allowed')
+      if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
+      const body = await readBody(req)
+      return await this.handlePost(pathname, body, res)
+    } catch (error) {
+      this.logger?.warn?.(`bots api: ${String(error)}`)
+      if (!res.headersSent) sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+      else try { res.end() } catch {}
+    }
+  }
+
+  handleEvents(req, res) {
+    sseHead(res)
+    this.clients.add(res)
+    sseSend(res, { type: 'hello', at: now() })
+    const ping = setInterval(() => {
+      try { res.write(': ping\n\n') } catch {}
+    }, 20000)
+    ping.unref?.()
+    req.on('close', () => {
+      clearInterval(ping)
+      this.clients.delete(res)
+    })
+  }
+
+  handleDesktopStream(req, res) {
+    sseHead(res)
+    this.desktopClients.add(res)
+    sseSend(res, { type: 'desktop.lock', desktop: this.desktop.state() })
+    if (!this.desktopTimer) {
+      this.desktopTimer = setInterval(() => void this.captureDesktopFrame(), 300)
+      this.desktopTimer.unref?.()
+    }
+    req.on('close', () => {
+      this.desktopClients.delete(res)
+      if (this.desktopClients.size === 0 && this.desktopTimer) {
+        clearInterval(this.desktopTimer)
+        this.desktopTimer = null
+      }
+    })
+  }
+
+  async captureDesktopFrame() {
+    if (this.desktopClients.size === 0) return
+    if (!this.desktop.started) return
+    if (this.desktop.frameBusy) return
+    this.desktop.frameBusy = true
+    try {
+      const jpeg = await this.desktop.captureJpeg(1000, 62)
+      const frame = {
+        type: 'desktop.frame',
+        at: now(),
+        data: jpeg.toString('base64'),
+        width: 1000,
+        height: 563,
+        lock: this.desktop.state()
+      }
+      for (const res of this.desktopClients) sseSend(res, frame)
+    } catch {
+      // desktop may be starting or shutting down
+    } finally {
+      this.desktop.frameBusy = false
+    }
+  }
+
+  async handleArtifact(id, res, download = false) {
+    if (!/^[A-Za-z0-9_.-]+$/u.test(id) || id.includes('..')) return sendText(res, 400, 'bad artifact')
+    const file = this.store.artifactPath(id)
+    try {
+      const data = await fs.readFile(file)
+      const ext = path.extname(id).toLowerCase()
+      const type = ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'application/octet-stream'
+      res.writeHead(200, {
+        'content-type': type,
+        'content-disposition': `${download ? 'attachment' : 'inline'}; filename="${path.basename(id)}"`,
+        'cache-control': 'private, max-age=300',
+        'x-content-type-options': 'nosniff'
+      })
+      res.end(data)
+    } catch {
+      sendText(res, 404, 'not found')
+    }
+  }
+
+  async bootstrap() {
+    const bots = this.store.listBots()
+    const groups = this.store.listGroups()
+    const messages = {}
+    for (const bot of bots) messages[chatKeyForBot(bot.id)] = this.store.getMessages(chatKeyForBot(bot.id), 80)
+    for (const group of groups) messages[chatKeyForGroup(group.id)] = this.store.getMessages(chatKeyForGroup(group.id), 80)
+    let models = []
+    try {
+      const providers = this.ctx.llm?.adapters ? [...this.ctx.llm.adapters.keys()] : []
+      for (const provider of providers) {
+        try {
+          const list = await this.ctx.llm.listModels(provider)
+          if (list.length > 0) models.push({ id: provider, name: provider, models: list })
+        } catch {}
+      }
+    } catch {}
+    return {
+      ok: true,
+      at: now(),
+      bots: bots.map((bot) => ({ ...publicBot(bot, this.runner), memoryCount: this.store.getMemories(bot.id).length })),
+      groups: groups.map(publicGroup),
+      messages,
+      statuses: this.runner.statusMap(),
+      lock: this.desktop.state(),
+      kill: this.runner.killSwitch,
+      approvals: this.confirmations.list(),
+      audit: this.store.state.audit.slice(-120).reverse(),
+      actions: this.store.state.actions.slice(-80).reverse(),
+      routines: this.store.listRoutines(),
+      interbot: this.store.listInterbot(250),
+      settings: this.store.settings(),
+      models,
+      toolNames: TOOL_NAMES
+    }
+  }
+
+  async handlePost(pathname, body, res) {
+    const parts = pathname.split('/').filter(Boolean)
+    if (parts[0] !== 'bots-api') return sendText(res, 404, 'not found')
+    const [, resource, id, action] = parts
+
+    if (resource === 'bots' && !id) return this.createBot(body, res)
+    if (resource === 'bots' && id === 'import') return this.importBot(body, res)
+    if (resource === 'bots' && id) {
+      if (action === 'messages') return this.sendDirect(id, body, res)
+      if (action === 'delete') return this.deleteBot(id, res)
+      if (action === 'pause') return this.controlBot(id, 'pause', res)
+      if (action === 'resume') return this.controlBot(id, 'resume', res)
+      if (action === 'stop') return this.controlBot(id, 'stop', res)
+      if (action === 'permission') {
+        if (parts[4] === 'password') return this.permissionPassword(id, body, res)
+        return this.setPermission(id, body, res)
+      }
+      if (action === 'duplicate') return this.duplicateBot(id, res)
+      if (action === 'export') return this.exportBot(id, res)
+      if (action === 'memories') return this.memories(id, body, res)
+      if (action === 'routines') return this.routines(id, body, res)
+      return this.updateBot(id, body, res)
+    }
+    if (resource === 'groups' && !id) return this.createGroup(body, res)
+    if (resource === 'groups' && id) {
+      if (action === 'messages') return this.sendGroupMessage(id, body, res)
+      if (action === 'delete') return this.deleteGroup(id, res)
+      if (action === 'pause') return this.controlGroup(id, 'pause', res)
+      if (action === 'resume') return this.controlGroup(id, 'resume', res)
+      if (action === 'stop') return this.controlGroup(id, 'stop', res)
+      if (action === 'control') return this.controlGroup(id, body.action ?? 'pause', res)
+      return this.updateGroup(id, body, res)
+    }
+    if (resource === 'kill') return this.kill(res)
+    if (resource === 'resume-all') return this.resumeAll(res)
+    if (resource === 'approvals' && id) return this.approve(id, body, res)
+    if (resource === 'uploads') return this.upload(body, res)
+    if (resource === 'desktop') {
+      if (id === 'takeover') return this.takeover(res)
+      if (id === 'give-back') return this.giveBack(res)
+      if (id === 'input') return this.desktopInput(body, res)
+      if (id === 'start') return this.desktopStart(res)
+      if (id === 'stop') return this.desktopStop(res)
+    }
+    if (resource === 'settings') return this.updateSettings(body, res)
+    return sendText(res, 404, 'not found')
+  }
+
+  createBot(body, res) {
+    const input = sanitizeBotInput(body)
+    const bot = defaultBot({
+      ...input,
+      avatar: normalizeAvatar(body.avatar, input.name, 'bot')
+    })
+    this.store.upsertBot(bot)
+    this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+    return sendJson(res, 200, { ok: true, bot: publicBot(bot, this.runner) })
+  }
+
+  async updateBot(id, body, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    const input = sanitizeBotInput({ ...bot, ...body })
+    const sensitiveChanged = safeJson(input.disabledTools) !== safeJson(bot.disabledTools)
+      || safeJson(input.model) !== safeJson(bot.model)
+      || input.computerUse !== bot.computerUse
+    Object.assign(bot, input, {
+      avatar: body.avatar ? normalizeAvatar(body.avatar, input.name, id) : bot.avatar,
+      paused: body.paused === undefined ? bot.paused : Boolean(body.paused)
+    })
+    if (sensitiveChanged) {
+      this.runner.cancelTurn(bot.id)
+      bot.sessionId = null
+    }
+    this.store.upsertBot(bot)
+    this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+    return sendJson(res, 200, { ok: true, bot: publicBot(bot, this.runner) })
+  }
+
+  deleteBot(id, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    this.runner.cancelTurn(id)
+    this.runner.releaseComputer(id, 'bot apagado')
+    this.store.deleteBot(id)
+    this.broadcast({ type: 'bot.deleted', botId: id })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  async setPermission(id, body, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    const level = String(body?.level ?? '')
+    if (!['read', 'write', 'root'].includes(level)) return sendJson(res, 400, { ok: false, error: 'nível inválido' })
+    if (level === 'root') {
+      if (typeof process.getuid === 'function' && process.getuid() === 0) {
+        bot.permissionLevel = 'root'
+        bot.accessMode = 'full'
+        this.store.upsertBot(bot)
+        this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+        return sendJson(res, 200, { ok: true, level, message: 'root já ativo no processo' })
+      }
+      const checked = await sudoNoPassword()
+      if (!checked.ok) return sendJson(res, 200, { ok: false, needsPassword: true, level, error: 'sudo pede senha' })
+    }
+    if (level === 'read' || level === 'write') {
+      try {
+        await fs.access(this.store.sharedWorkspace(), level === 'read' ? fsConstants.R_OK : fsConstants.W_OK)
+      } catch {
+        return sendJson(res, 400, { ok: false, error: level === 'read' ? 'workspace sem permissão de leitura' : 'workspace sem permissão de escrita' })
+      }
+    }
+    bot.permissionLevel = level
+    bot.accessMode = level === 'root' ? 'full' : 'confirm'
+    this.store.upsertBot(bot)
+    this.store.addAudit({ kind: 'permission', botId: bot.id, tool: 'permission', args: { level }, risk: level === 'root' ? 'root' : null, result: level })
+    this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+    return sendJson(res, 200, { ok: true, level, message: level === 'root' ? 'root liberado (sudo em cache)' : `permissão ${level} ativa` })
+  }
+
+  async permissionPassword(id, body, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    const password = String(body?.password ?? '')
+    if (!password) return sendJson(res, 400, { ok: false, error: 'senha vazia' })
+    const checked = await sudoWithPassword(password)
+    if (!checked.ok) return sendJson(res, 401, { ok: false, error: checked.error || 'senha recusada pelo sudo' })
+    bot.permissionLevel = 'root'
+    bot.accessMode = 'full'
+    this.store.upsertBot(bot)
+    this.store.addAudit({ kind: 'permission', botId: bot.id, tool: 'permission', args: { level: 'root' }, risk: 'root', result: 'root liberado via senha sudo' })
+    this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+    return sendJson(res, 200, { ok: true, level: 'root', message: 'root liberado; sudo em cache' })
+  }
+
+  controlBot(id, action, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    if (action === 'pause') this.runner.pauseBot(id)
+    else if (action === 'stop') this.runner.stopTurn(id)
+    else this.runner.resumeBot(id)
+    this.broadcast({ type: 'bot.updated', bot: publicBot(this.store.getBot(id), this.runner) })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  duplicateBot(id, res) {
+    const source = this.store.getBot(id)
+    if (!source) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    const bot = defaultBot({
+      ...source,
+      id: undefined,
+      name: `${source.name} (cópia)`,
+      sessionId: null,
+      paused: false,
+      createdAt: now(),
+      updatedAt: now()
+    })
+    bot.avatar = { ...source.avatar, initials: bot.name.slice(0, 2).toUpperCase() }
+    this.store.upsertBot(bot)
+    this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+    return sendJson(res, 200, { ok: true, bot: publicBot(bot, this.runner) })
+  }
+
+  exportBot(id, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    const payload = {
+      kind: 'dsh-bot',
+      version: 1,
+      bot: {
+        name: bot.name,
+        description: bot.description,
+        personality: bot.personality,
+        avatar: bot.avatar,
+        model: bot.model,
+        disabledTools: bot.disabledTools,
+        computerUse: bot.computerUse,
+        autonomy: bot.autonomy,
+        limits: bot.limits
+      },
+      memories: this.store.getMemories(bot.id).map((item) => ({ text: item.text, source: item.source }))
+    }
+    return sendJson(res, 200, { ok: true, export: payload })
+  }
+
+  importBot(body, res) {
+    const payload = body?.kind === 'dsh-bot' ? body.bot : body?.bot
+    if (!payload || typeof payload !== 'object') return sendJson(res, 400, { ok: false, error: 'JSON de bot inválido' })
+    const input = sanitizeBotInput(payload)
+    const bot = defaultBot({ ...input, avatar: normalizeAvatar(payload.avatar, input.name, 'bot') })
+    this.store.upsertBot(bot)
+    for (const memory of Array.isArray(body.memories) ? body.memories.slice(0, 100) : []) {
+      if (typeof memory?.text === 'string' && memory.text.trim()) this.store.addMemory(bot.id, memory.text, 'import')
+    }
+    this.broadcast({ type: 'bot.updated', bot: publicBot(bot, this.runner) })
+    return sendJson(res, 200, { ok: true, bot: publicBot(bot, this.runner) })
+  }
+
+  async presentedDownload(req, res) {
+    const url = new URL(req.url, 'http://localhost')
+    const id = url.searchParams.get('sessionId') ?? ''
+    const seq = Number(url.searchParams.get('seq'))
+    const index = Number(url.searchParams.get('index'))
+    if (!id || !Number.isSafeInteger(seq) || seq < 0 || !Number.isSafeInteger(index) || index < 0) return sendText(res, 400, 'coordenadas inválidas')
+    try {
+      const read = await this.ctx.sessionQuery.readEvent({ sessionId: id, seq, before: 0, after: 0 })
+      const target = read?.target
+      const session = read?.session
+      const file = target?.type === 'deliverables/presented' ? target.data?.files?.[index] : null
+      if (!file || typeof file.path !== 'string') return sendText(res, 404, 'arquivo apresentado não encontrado')
+      const scope = { sessionId: id, workspaceRoot: session?.cwd ?? this.ctx.sandboxPolicy.workspaceRoot }
+      await this.ctx.workspaceFiles.stat(scope, file.path)
+      const bytes = await this.ctx.workspaceFiles.readBytes(scope, file.path, {})
+      const name = path.basename(file.path)
+      const ext = path.extname(name).toLowerCase()
+      const types = { '.zip': 'application/zip', '.tgz': 'application/gzip', '.gz': 'application/gzip', '.sh': 'text/x-shellscript; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf', '.json': 'application/json; charset=utf-8', '.csv': 'text/csv; charset=utf-8' }
+      res.writeHead(200, {
+        'content-type': types[ext] ?? 'application/octet-stream',
+        'content-length': bytes.data.length,
+        'content-disposition': `attachment; filename="${name.replace(/["\r\n]/gu, '_')}"`,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff'
+      })
+      res.end(bytes.data)
+    } catch {
+      sendText(res, 404, 'arquivo indisponível')
+    }
+  }
+
+  async upload(body, res) {
+    try {
+      const name = asString(body?.name, 200, 'arquivo')
+      const mediaType = asString(body?.mediaType, 120, 'application/octet-stream')
+      const raw = String(body?.data ?? '')
+      const base64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw
+      const buffer = Buffer.from(base64, 'base64')
+      if (!buffer.length) return sendJson(res, 400, { ok: false, error: 'arquivo vazio' })
+      if (buffer.length > 10 * 1024 * 1024) return sendJson(res, 413, { ok: false, error: 'arquivo maior que 10 MB' })
+      const meta = await this.store.saveUpload(buffer, name, mediaType)
+      return sendJson(res, 200, { ok: true, upload: this.store.publicUpload(meta) })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async handleUpload(id, res, download = false) {
+    const meta = this.store.getUpload(String(id))
+    if (!meta) return sendText(res, 404, 'upload não encontrado')
+    try {
+      const buffer = await fs.readFile(meta.file)
+      res.writeHead(200, {
+        'content-type': meta.mediaType || 'application/octet-stream',
+        'content-length': buffer.length,
+        'content-disposition': `${download ? 'attachment' : 'inline'}; filename="${String(meta.name).replace(/["\r\n]/gu, '_')}"`,
+        'cache-control': 'private, max-age=3600',
+        'x-content-type-options': 'nosniff'
+      })
+      res.end(buffer)
+    } catch {
+      sendText(res, 404, 'arquivo não encontrado')
+    }
+  }
+
+  attachmentsFromBody(body) {
+    const list = Array.isArray(body?.attachments) ? body.attachments.slice(0, 10) : []
+    return list.map((item) => {
+      const meta = this.store.getUpload(String(item?.id ?? ''))
+      if (!meta) return null
+      return {
+        ...this.store.publicUpload(meta),
+        path: meta.file
+      }
+    }).filter(Boolean)
+  }
+
+  attachmentPrompt(attachments) {
+    if (!attachments?.length) return ''
+    return `\n\nANEXOS DO HUMANO:\n${attachments.map((item) => `- ${item.name} (${item.mediaType}, ${item.size} bytes) em ${item.path}`).join('\n')}\nUse a ferramenta read quando for texto; imagens podem ser abertas/inspecionadas no desktop se necessário.`
+  }
+
+  async sendDirect(id, body, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    const attachments = this.attachmentsFromBody(body)
+    const text = asString(body.text, 12000, '') || (attachments.length ? '(anexo)' : '')
+    if (!text) return sendJson(res, 400, { ok: false, error: 'mensagem vazia' })
+    if (this.runner.killSwitch) return sendJson(res, 409, { ok: false, error: 'kill switch ativo' })
+    const chatKey = chatKeyForBot(bot.id)
+    const human = this.store.addMessage(defaultMessage({
+      chatKey,
+      botId: bot.id,
+      author: { type: 'human', id: 'human', name: 'Você' },
+      text,
+      replyTo: body.replyTo ?? null,
+      attachments
+    }))
+    this.broadcast({ type: 'message', message: human })
+    void this.runDirect(bot, text, chatKey, attachments)
+    return sendJson(res, 200, { ok: true, message: human })
+  }
+
+  directTargets(bot, text) {
+    const body = String(text ?? '').toLowerCase()
+    if (!body) return []
+    return this.store.listBots()
+      .filter((other) => other.id !== bot.id)
+      .filter((other) => new RegExp(`(^|[^\\p{L}\\p{N}])@?${other.name.toLowerCase().replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(body))
+      .slice(0, 3)
+  }
+
+  async runDirect(bot, text, chatKey, attachments = []) {
+    const targets = this.directTargets(bot, text)
+    if (targets.length > 0) {
+      this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
+      this.runner.setStatus(bot.id, 'thinking', { task: `consultando ${targets.map((target) => target.name).join(', ')}` })
+      try {
+        let forwarded = text
+        try {
+          const compose = await this.runner.runTurn(bot, {
+            prompt: `O humano pediu para você falar com ${targets.map((target) => target.name).join(', ')}.\nMensagem do humano: "${text}"\n\nEscreva APENAS a mensagem que você enviaria diretamente para ${targets.length === 1 ? targets[0].name : 'esses bots'}, como uma pergunta ou pedido curto e natural. Não responda ao humano agora. Não use ferramentas.`,
+            chatKey,
+            kind: 'direct-mention-compose',
+            disableInterbot: true
+          })
+          if (compose?.text?.trim()) forwarded = compose.text.trim()
+        } catch {}
+        forwarded = forwarded.replace(/@/g, '').trim() || text.replace(/@/g, '').trim()
+        const answers = []
+        for (const target of targets) {
+          let answer = ''
+          try {
+            answer = await this.runner.sendInterbot(bot, target, forwarded, { wait: true }) ?? ''
+          } catch (error) {
+            answer = `(falha ao falar com ${target.name}: ${error instanceof Error ? error.message : String(error)})`
+          }
+          answers.push({ target, answer: answer.trim() })
+        }
+        const history = this.store.getMessages(chatKey, 24)
+          .map((message) => `${message.author.type === 'human' ? 'Humano' : message.author.name}: ${message.text}${message.attachments?.length ? ` [anexos: ${message.attachments.map((item) => item.name).join(', ')}]` : ''}`)
+          .join('\n')
+        const relay = answers.map(({ target, answer }) => `${target.name} respondeu:\n${answer || '(sem resposta)'}`).join('\n\n')
+        const prompt = `Chat 1:1 entre o humano e ${bot.name}.
+HISTÓRICO RECENTE:
+${history}
+
+O humano mencionou e pediu para falar com: ${answers.map(({ target }) => target.name).join(', ')}.
+Eu já enviei a mensagem e recebi:
+
+${relay}
+
+Agora responda ao humano como ${bot.name}. Confirme que falou com ${answers.map(({ target }) => target.name).join(', ')} e inclua a resposta recebida, no formato "${answers[0]?.target.name ?? 'bot'} respondeu: ...". Não chame send_bot_message de novo para esses bots.`
+        const result = await this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct-mention-relay', disableInterbot: true })
+        if (!result?.stopped) {
+          const textOut = String(result.text ?? '').trim()
+          if (textOut) {
+            const outAttachments = result.artifact ? [{ kind: 'screenshot', artifact: result.artifact, url: `/bots-api/artifacts/${result.artifact}` }] : []
+            const message = this.store.addMessage(defaultMessage({
+              chatKey,
+              botId: bot.id,
+              author: { type: 'bot', id: bot.id, name: bot.name },
+              text: redact(textOut),
+              attachments: outAttachments,
+              meta: { usage: result.usage, toolCalls: result.toolCalls, trace: result.trace, relayed: answers.map(({ target }) => target.id) }
+            }))
+            this.broadcast({ type: 'message', message })
+          }
+        }
+      } catch (error) {
+        const message = this.store.addMessage(defaultMessage({
+          chatKey,
+          botId: bot.id,
+          author: { type: 'system', id: 'system', name: 'Sistema' },
+          text: `Erro ao responder: ${error instanceof Error ? error.message : String(error)}`
+        }))
+        this.broadcast({ type: 'message', message })
+      } finally {
+        this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
+      }
+      return
+    }
+    this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
+    try {
+      const history = this.store.getMessages(chatKey, 24)
+        .map((message) => `${message.author.type === 'human' ? 'Humano' : bot.name}: ${message.text}${message.attachments?.length ? ` [anexos: ${message.attachments.map((item) => item.name).join(', ')}]` : ''}`)
+        .join('\n')
+      const prompt = `Chat 1:1 entre o humano e ${bot.name}.
+HISTÓRICO RECENTE:
+${history}${this.attachmentPrompt(attachments)}
+
+Responda à mensagem mais recente do humano com naturalidade e personalidade. Use ferramentas quando precisar. Se usar o computador, relate o que fez e o que viu.`
+      const result = await this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct' })
+      if (result?.stopped) {
+        const message = this.store.addMessage(defaultMessage({
+          chatKey,
+          botId: bot.id,
+          author: { type: 'system', id: 'system', name: 'Sistema' },
+          text: 'Resposta interrompida.'
+        }))
+        this.broadcast({ type: 'message', message })
+        return
+      }
+      const textOut = String(result.text ?? '').trim()
+      if (!textOut) return
+      const outAttachments = result.artifact ? [{ kind: 'screenshot', artifact: result.artifact, url: `/bots-api/artifacts/${result.artifact}` }] : []
+      const message = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: redact(textOut),
+        attachments: outAttachments,
+        meta: { usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
+      }))
+      this.broadcast({ type: 'message', message })
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error)
+      const message = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'system', id: 'system', name: 'Sistema' },
+        text: /cancelad|interrompid/iu.test(raw) ? 'Resposta interrompida.' : `Erro ao responder: ${raw}`
+      }))
+      this.broadcast({ type: 'message', message })
+    } finally {
+      this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
+    }
+  }
+
+  routines(botId, body, res) {
+    const bot = this.store.getBot(botId)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    if (body?.delete) {
+      this.store.deleteRoutine(String(body.delete))
+      this.broadcast({ type: 'routine.deleted', id: String(body.delete) })
+      return sendJson(res, 200, { ok: true, routines: this.store.listRoutines(botId) })
+    }
+    if (body?.id) {
+      const routine = this.store.getRoutine(String(body.id))
+      if (!routine || routine.botId !== botId) return sendJson(res, 404, { ok: false, error: 'rotina não encontrada' })
+      if (body.name !== undefined) routine.name = asString(body.name, 120, routine.name)
+      if (body.prompt !== undefined) routine.prompt = asString(body.prompt, 8000, '')
+      if (body.type !== undefined) routine.type = ['daily', 'weekly', 'every', 'at'].includes(body.type) ? body.type : routine.type
+      if (body.time !== undefined) routine.time = asString(body.time, 5, routine.time)
+      if (body.weekdays !== undefined) routine.weekdays = asStringArray(body.weekdays, 7, 2).map(Number).filter((d) => d >= 1 && d <= 7)
+      if (body.everySeconds !== undefined) routine.everySeconds = toInt(body.everySeconds, routine.everySeconds, 60, 31536000)
+      if (body.at !== undefined) routine.at = asString(body.at, 40, '')
+      if (body.timeZone !== undefined) routine.timeZone = asString(body.timeZone, 60, routine.timeZone)
+      if (body.enabled !== undefined) routine.enabled = Boolean(body.enabled)
+      routine.nextRunAt = nextRoutineRun(routine, Date.now())
+      this.store.upsertRoutine(routine)
+      this.broadcast({ type: 'routine.updated', routine })
+      return sendJson(res, 200, { ok: true, routines: this.store.listRoutines(botId) })
+    }
+    const routine = defaultRoutine({
+      botId,
+      name: asString(body?.name, 120, 'Nova rotina'),
+      prompt: asString(body?.prompt, 8000, ''),
+      type: body?.type,
+      time: body?.time,
+      weekdays: body?.weekdays,
+      everySeconds: body?.everySeconds,
+      timeZone: asString(body?.timeZone, 60, 'America/Bahia'),
+      at: body?.at,
+      enabled: body?.enabled !== false
+    })
+    routine.nextRunAt = nextRoutineRun(routine, Date.now())
+    if (!routine.prompt.trim()) return sendJson(res, 400, { ok: false, error: 'descreva o que o bot deve fazer na rotina' })
+    this.store.upsertRoutine(routine)
+    this.broadcast({ type: 'routine.updated', routine })
+    return sendJson(res, 200, { ok: true, routines: this.store.listRoutines(botId) })
+  }
+
+  memories(id, body, res) {
+    const bot = this.store.getBot(id)
+    if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+    if (body.delete) {
+      this.store.deleteMemory(id, String(body.delete))
+    } else if (body.text) {
+      this.store.addMemory(id, asString(body.text, 4000, ''), 'manual')
+    }
+    return sendJson(res, 200, { ok: true, memories: this.store.getMemories(id) })
+  }
+
+  createGroup(body, res) {
+    const members = asStringArray(body.memberBotIds, 50, 80).filter((botId) => this.store.getBot(botId))
+    const group = defaultGroup({
+      name: asString(body.name, 120, 'Novo grupo'),
+      topic: asString(body.topic, 1000, ''),
+      memberBotIds: members,
+      mode: body.mode === 'free' ? 'free' : 'mention',
+      speedMs: body.speedMs,
+      maxBotMessages: body.maxBotMessages,
+      maxTokens: body.maxTokens,
+      avatar: normalizeAvatar(body.avatar, body.name ?? 'Grupo', 'group')
+    })
+    this.store.upsertGroup(group)
+    this.broadcast({ type: 'group.updated', group: publicGroup(group) })
+    return sendJson(res, 200, { ok: true, group: publicGroup(group) })
+  }
+
+  updateGroup(id, body, res) {
+    const group = this.store.getGroup(id)
+    if (!group) return sendJson(res, 404, { ok: false, error: 'grupo não encontrado' })
+    if (body.name !== undefined) group.name = asString(body.name, 120, group.name)
+    if (body.topic !== undefined) group.topic = asString(body.topic, 1000, '')
+    if (body.memberBotIds !== undefined) group.memberBotIds = asStringArray(body.memberBotIds, 50, 80).filter((botId) => this.store.getBot(botId))
+    if (body.mode !== undefined) group.mode = body.mode === 'free' ? 'free' : 'mention'
+    if (body.speedMs !== undefined) group.speedMs = toInt(body.speedMs, group.speedMs, 300, 30000)
+    if (body.maxBotMessages !== undefined) group.maxBotMessages = toInt(body.maxBotMessages, group.maxBotMessages, 1, 40)
+    if (body.maxTokens !== undefined) group.maxTokens = toInt(body.maxTokens, group.maxTokens, 1000, 100000000)
+    if (body.avatar !== undefined) group.avatar = normalizeAvatar(body.avatar, group.name, group.id)
+    this.store.upsertGroup(group)
+    this.broadcast({ type: 'group.updated', group: publicGroup(group) })
+    return sendJson(res, 200, { ok: true, group: publicGroup(group) })
+  }
+
+  deleteGroup(id, res) {
+    this.groups.stopGroup(id)
+    if (!this.store.deleteGroup(id)) return sendJson(res, 404, { ok: false, error: 'grupo não encontrado' })
+    this.broadcast({ type: 'group.deleted', groupId: id })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  controlGroup(id, action, res) {
+    if (action === 'resume') {
+      this.groups.resumeGroup(id)
+      return sendJson(res, 200, { ok: true })
+    }
+    if (action === 'stop') {
+      this.groups.stopGroup(id)
+      return sendJson(res, 200, { ok: true })
+    }
+    this.groups.pauseGroup(id)
+    return sendJson(res, 200, { ok: true })
+  }
+
+  async sendGroupMessage(id, body, res) {
+    const group = this.store.getGroup(id)
+    if (!group) return sendJson(res, 404, { ok: false, error: 'grupo não encontrado' })
+    const attachments = this.attachmentsFromBody(body)
+    const text = asString(body.text, 12000, '') || (attachments.length ? '(anexo)' : '')
+    if (!text) return sendJson(res, 400, { ok: false, error: 'mensagem vazia' })
+    if (this.runner.killSwitch) return sendJson(res, 409, { ok: false, error: 'kill switch ativo' })
+    if (group.paused && body.resume === true) this.groups.resumeGroup(id)
+    const currentGroup = this.store.getGroup(id) ?? group
+    const message = await this.groups.handleHumanMessage(currentGroup, text, {
+      replyTo: body.replyTo ?? null,
+      mentions: asStringArray(body.mentions, 20, 80),
+      attachments
+    })
+    return sendJson(res, 200, { ok: true, message })
+  }
+
+  kill(res) {
+    this.runner.stopAll()
+    this.groups.pauseAll()
+    this.desktop.releaseAll()
+    this.broadcast({ type: 'kill', active: true })
+    this.broadcast({ type: 'desktop.lock', desktop: this.desktop.state() })
+    return sendJson(res, 200, { ok: true, kill: true })
+  }
+
+  resumeAll(res) {
+    this.runner.resumeAll()
+    this.groups.resumeAll()
+    this.broadcast({ type: 'kill', active: false })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  approve(id, body, res) {
+    const approved = Boolean(body.approve)
+    const ok = this.confirmations.resolve(id, approved)
+    return sendJson(res, ok ? 200 : 404, { ok })
+  }
+
+  async desktopStart(res) {
+    try {
+      await this.desktop.ensureStarted()
+      return sendJson(res, 200, { ok: true, desktop: this.desktop.state() })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  desktopStop(res) {
+    this.desktop.releaseAll()
+    this.desktop.stop().catch(() => {})
+    this.broadcast({ type: 'desktop.stopped', reason: 'manual' })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  async desktopInput(body, res) {
+    if (!this.desktop.human) return sendJson(res, 409, { ok: false, error: 'assuma o controle do desktop antes de enviar entrada' })
+    const kind = String(body?.kind ?? '')
+    const x = Number(body?.x) || 0
+    const y = Number(body?.y) || 0
+    try {
+      if (kind === 'move') await this.desktop.mouse('move', { x, y })
+      else if (kind === 'click') await this.desktop.mouse(body.action === 'right' ? 'right_click' : body.action === 'middle' ? 'middle_click' : 'click', { x, y })
+      else if (kind === 'down' || kind === 'up') await this.desktop.pointerButton(kind, body.button, x, y)
+      else if (kind === 'scroll') await this.desktop.scrollAt(x, y, body.direction === 'up' ? 'up' : 'down', Math.min(10, Math.max(1, Number(body.amount) || 3)))
+      else if (kind === 'key') await this.desktop.key(String(body.keys ?? '').slice(0, 80))
+      else if (kind === 'type') await this.desktop.type(String(body.text ?? '').slice(0, 1000))
+      else return sendJson(res, 400, { ok: false, error: `entrada desconhecida: ${kind}` })
+      return sendJson(res, 200, { ok: true })
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  takeover(res) {
+    const holder = this.desktop.holder
+    if (holder?.botId) this.runner.cancelTurn(holder.botId)
+    this.desktop.takeover()
+    this.broadcast({ type: 'desktop.human', human: true })
+    this.broadcast({ type: 'desktop.lock', desktop: this.desktop.state() })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  giveBack(res) {
+    this.desktop.giveBack()
+    this.broadcast({ type: 'desktop.human', human: false })
+    this.broadcast({ type: 'desktop.lock', desktop: this.desktop.state() })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  updateSettings(body, res) {
+    const settings = this.store.settings()
+    if (Array.isArray(body.confirmationRules)) settings.confirmationRules = asStringArray(body.confirmationRules, 30, 80)
+    if (typeof body.requireConfirmation === 'boolean') settings.requireConfirmation = body.requireConfirmation
+    this.store.scheduleSave()
+    return sendJson(res, 200, { ok: true, settings })
+  }
+}

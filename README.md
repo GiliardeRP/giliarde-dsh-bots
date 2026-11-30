@@ -1,0 +1,109 @@
+# DSH Bots
+
+Criado por **Giliarde**.
+
+## Instalação rápida
+
+```sh
+dsh plugin --profile web add giliarde-dsh-bots
+```
+
+Painel **Bots** na sidebar do DSH (acessível em qualquer sessão, inclusive Creator
+Mode). Cada bot é um agente próprio do plugin
+(loop de tool-calling sobre `ctx.llm`), com personalidade, memória, ferramentas,
+workspace compartilhado e, opcionalmente, controle do desktop X11 real servido
+por `Xtigervnc + XFCE`.
+
+O relatório de entrega, evidências e limitações está em
+[`docs/RELATORIO.md`](docs/RELATORIO.md).
+
+## Novidades 1.4.0
+
+- permissões por bot: **somente leitura**, **leitura/escrita** e **root**;
+- root não pede aprovação; leitura/escrita sempre pedem em ações de risco;
+- somente leitura bloqueia escrita/bash e responde o motivo;
+- campo de texto cresce até 160 px, com **+**, anexo, menção e permissões dentro do input;
+- **digitar com a conversa aberta já escreve no campo**, sem precisar clicar nele;
+- **tempo de resposta visível** em cada resposta do bot;
+- ações das mensagens só aparecem no hover; editar/reenviar e tentar novamente;
+- seta flutuante volta ao fim do chat;
+- prints pretos corrigidos, desktop mais rápido e aprovações inline.
+
+## Recursos principais
+
+- chat 1:1 e grupos com `@Nome` (menu ao clicar em `@`); no 1:1 o bot principal consulta o mencionado e relata a resposta; anexos de arquivos/imagens, botão de parar resposta por bot e exclusão de grupo;
+- **rede de bots**: mensagens diretas entre bots fora de grupos (`send_bot_message`),
+  com aba **Rede** para acompanhar;
+- **bot gestor**: pode criar novos bots (`create_bot`) e conversar com eles;
+- **rotinas**: tarefas agendadas por bot (todo dia, dias da semana, intervalo ou data única);
+- **desktop sob demanda**: o X11 só liga quando um bot usa o computador e desliga sozinho
+  após 2 minutos ocioso (ou pelo botão **Ligar desktop**); captura via `import` com single-flight, tela sem blanking e retry automático contra print preto;
+- UI escura estilo estúdio, inspirada no Grok, mantendo o painel na sidebar;
+- ações de mensagem ocultas até o hover: copiar/responder, **editar/reenviar** a própria mensagem e **tentar novamente** a resposta do bot; badge de duração e **Rastreamento** com timeline de modelo/ferramentas;
+- **Biblioteca por chat**: imagens, textos e arquivos com filtro, busca, preview ao clicar e download direto;
+- **cards nativos do DSH** com botão **↓ Baixar** direto, além de preview;
+- medidor discreto de **janela de contexto** por bot;
+- botão **+** dentro do campo agrupa anexo, menção, permissões e ajustes de modelo/acessos;
+- campo de texto cresce até 160 px, com **+** e enviar dentro da mesma caixa; seta flutuante volta ao fim do chat; digitar com a conversa aberta já preenche o campo, sem clique;
+- **Tempo máximo de resposta configurável por bot** (10–1800 s);
+- **Aprovações inline no chat** com botões Aprovar/Negar; resposta do bot sem scroll interno;
+- **status ao vivo** no indicador de digitação: entendendo pedido, executando comando, processando resultado, usando desktop, com tempo decorrido — sem gastar tokens;
+- **níveis de permissão por bot** no menu **+ → Permissões**: somente leitura, leitura/escrita ou root com validação de senha sudo. Root desativa aprovações; leitura/escrita sempre pedem aprovação para ações de risco. A checagem é por ferramenta, não é sandbox de kernel; root permite `sudo` e deve ser usado com cuidado.
+
+## Instalação
+
+Instale este diretório como bundle no perfil atual pelo Plugin Manager. O patch
+`cordis.patch.yml` insere a linha Host `bots`; o `dsh.client` do `package.json`
+carrega a UI.
+
+### Para outras pessoas
+
+Pré-requisitos: DSH `>= 0.2.1-rc.2`, Linux com X11, `Xtigervnc`, XFCE,
+`xdotool`, ImageMagick (`import`/`convert`), `xset` e um Chrome/Chromium. O
+desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
+
+Opção A — tarball (sem registry):
+
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.4.0.tgz`).
+2. Envie o `.tgz`.
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.4.0.tgz`
+   ou Plugin Manager → instalar bundle → caminho do `.tgz`.
+4. Configurar `browserCommand`/`display` só se o desktop for usado.
+
+Opção B — npm público (sem escopo):
+
+1. Crie conta em npmjs.com e rode `npm login`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.4.0.tgz --access public`.
+3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
+
+O pacote não contém dados de bots, prints ou credenciais; tudo fica em
+`~/.dsh/bots` na máquina que roda o DSH. Não instale em máquina não confiável:
+bots podem executar shell e controlar o X11.
+
+## Autor
+
+**Giliarde** — criador e mantenedor. O nome está em `package.json`, `LICENSE`,
+`AUTHORS.md` e no README do pacote.
+
+## Dados
+
+Tudo fica em `~/.dsh/bots`:
+
+- `state.json` — bots, grupos, mensagens, rotinas, rede inter-bot, auditoria, ações;
+- `artifacts/` — prints antes/depois para replay;
+- `workspaces/shared` — diretório compartilhado por todos os bots (para colaboração).
+
+## Desktop
+
+O desktop é **sob demanda**: abre quando um bot adquire o lock do computador e
+fecha após 120 s sem uso. Também pode ser ligado manualmente na aba **Desktop**.
+O plugin usa um X11 gerenciado (`Xtigervnc` + `startxfce4` + D-Bus da sessão).
+Se `display` estiver configurado, ele se anexa a esse `DISPLAY`. O mouse/teclado
+são enviados por `xdotool`; a tela é capturada por `import` (ImageMagick) com single-flight. O Chrome
+é `browserCommand`, depois `DSH_BOTS_BROWSER`/`CHROME_PATH`, o Chrome do OpenClaw
+em `~/.openclaw/...` quando existir, ou `google-chrome`.
+
+## API
+
+Rotas autenticadas pelo cookie do DSH em `/bots-api`; eventos em
+`/bots-api/events` (SSE) e `/bots-api/desktop/stream` (SSE de frames).
