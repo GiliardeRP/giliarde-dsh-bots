@@ -356,6 +356,11 @@ window.__ModuleLoader__.load({
 .bots-filechip img{width:26px;height:26px;object-fit:cover;border-radius:6px}
 .bots-filechipname{display:flex;align-items:center;gap:5px;font-size:11.5px;color:#c7d4e5;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bots-filechipname small{color:#7c8ba1}
+.bots-filechip.uploading{border-color:rgba(62,230,176,.3);background:rgba(62,230,176,.06)}
+.bots-uploadpct{font-size:10px;color:#9fe6d1;font-variant-numeric:tabular-nums;min-width:28px;text-align:right}
+.bots-uploadbar{display:block;width:46px;height:3px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden;flex:0 0 46px}
+.bots-uploadbar i{display:block;height:100%;background:linear-gradient(90deg,#2dd4bf,#6d8cff);border-radius:3px;transition:width .18s ease}
+.bots-filechip.uploading .bots-filechipname{max-width:160px}
 .bots-filelink{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.045);border:1px solid var(--b-line);border-radius:9px;padding:7px 9px;color:#cfe0f5;text-decoration:none;font-size:12px}
 .bots-filelink:hover{background:rgba(62,230,176,.08);border-color:rgba(62,230,176,.3)}
 .bots-filelink small{color:#7c8ba1}
@@ -1141,6 +1146,7 @@ window.__ModuleLoader__.load({
     function ChatComposer({ placeholder, onSend, disabled, reply, onCancelReply, mentionOptions, onUpload, quick, permission, draft, droppedFiles }) {
       const [text, setText] = useState('')
       const [attachments, setAttachments] = useState([])
+      const [pendingUploads, setPendingUploads] = useState([])
       const [uploading, setUploading] = useState(false)
       const [fileError, setFileError] = useState(null)
       const [plusOpen, setPlusOpen] = useState(false)
@@ -1251,26 +1257,92 @@ window.__ModuleLoader__.load({
         if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
       }
+      function updatePending(id, patch) {
+        setPendingUploads((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item))
+      }
+      function readFileWithProgress(file, onProgress) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onprogress = (event) => {
+            if (event.lengthComputable && event.total > 0) onProgress((event.loaded / event.total) * 100)
+          }
+          reader.onload = () => resolve(String(reader.result ?? ''))
+          reader.onerror = () => reject(new Error(`não consegui ler ${file.name}`))
+          reader.readAsDataURL(file)
+        })
+      }
+      function uploadWithProgress(payload, onProgress) {
+        return new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open('POST', '/bots-api/uploads')
+          xhr.withCredentials = true
+          xhr.setRequestHeader('content-type', 'application/json')
+          xhr.setRequestHeader('x-bots-client', '1')
+          xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable && event.total > 0) onProgress((event.loaded / event.total) * 100)
+          }
+          xhr.onerror = () => reject(new Error('falha de rede no upload'))
+          xhr.onload = () => {
+            let json = {}
+            try { json = JSON.parse(xhr.responseText || '{}') } catch {}
+            if (xhr.status < 200 || xhr.status >= 300 || json.ok === false) {
+              reject(new Error(json.error || `HTTP ${xhr.status}`))
+              return
+            }
+            resolve(json)
+          }
+          xhr.send(JSON.stringify(payload))
+        })
+      }
       async function uploadFiles(fileList) {
         const files = Array.from(fileList ?? []).slice(0, 5)
         if (files.length === 0) return
+        const jobs = files.map((file, index) => ({
+          id: `upload-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name,
+          size: file.size,
+          progress: 0,
+          startedAt: Date.now()
+        }))
+        setPendingUploads((current) => [...current, ...jobs])
         setUploading(true)
         setFileError(null)
         try {
-          for (const file of files) {
-            if (!onUpload) throw new Error('upload indisponível')
-            if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name}: maior que 10 MB`)
-            const data = await new Promise((resolve, reject) => {
-              const reader = new FileReader()
-              reader.onload = () => resolve(String(reader.result ?? ''))
-              reader.onerror = () => reject(new Error(`não consegui ler ${file.name}`))
-              reader.readAsDataURL(file)
-            })
-            const result = await onUpload({ name: file.name, mediaType: file.type || 'application/octet-stream', data })
-            setAttachments((current) => [...current, result.upload])
+          for (let index = 0; index < files.length; index += 1) {
+            const file = files[index]
+            const job = jobs[index]
+            if (!onUpload) {
+              updatePending(job.id, { progress: 0 })
+              setFileError('upload indisponível')
+              setPendingUploads((current) => current.filter((item) => item.id !== job.id))
+              continue
+            }
+            if (file.size > 10 * 1024 * 1024) {
+              setFileError(`${file.name}: maior que 10 MB`)
+              setPendingUploads((current) => current.filter((item) => item.id !== job.id))
+              continue
+            }
+            try {
+              const data = await readFileWithProgress(file, (percent) => {
+                updatePending(job.id, { progress: Math.round(Math.min(30, percent * 0.30)) })
+              })
+              const result = await uploadWithProgress(
+                { name: file.name, mediaType: file.type || 'application/octet-stream', data },
+                (percent) => updatePending(job.id, { progress: Math.round(30 + Math.min(62, percent * 0.62)) })
+              )
+              // Keep the loading state on screen long enough to be percebido,
+              // even when a small file uploads instantly.
+              const elapsed = Date.now() - job.startedAt
+              if (elapsed < 650) await new Promise((resolve) => setTimeout(resolve, 650 - elapsed))
+              updatePending(job.id, { progress: 100 })
+              await new Promise((resolve) => setTimeout(resolve, 260))
+              setAttachments((current) => [...current, result.upload])
+              setPendingUploads((current) => current.filter((item) => item.id !== job.id))
+            } catch (error) {
+              setFileError(error instanceof Error ? error.message : String(error))
+              setPendingUploads((current) => current.filter((item) => item.id !== job.id))
+            }
           }
-        } catch (error) {
-          setFileError(error instanceof Error ? error.message : String(error))
         } finally {
           setUploading(false)
           if (fileRef.current) fileRef.current.value = ''
@@ -1344,7 +1416,13 @@ window.__ModuleLoader__.load({
           ) : null,
           h('div', { className: 'bots-hint', style: { marginTop: 8 } }, 'A senha é usada somente para validar o sudo local. Não é salva nem auditada.')
         ) : null,
-        attachments.length > 0 ? h('div', { className: 'bots-composer-files' },
+        pendingUploads.length > 0 || attachments.length > 0 ? h('div', { className: 'bots-composer-files' },
+          pendingUploads.map((item) => h('span', { key: item.id, className: 'bots-filechip uploading' },
+            h(IconUpload, { size: 14 }),
+            h('span', { className: 'bots-filechipname' }, item.name, h('small', null, formatSize(item.size))),
+            h('span', { className: 'bots-uploadpct' }, `${item.progress}%`),
+            h('span', { className: 'bots-uploadbar' }, h('i', { style: { width: `${item.progress}%` } }))
+          )),
           attachments.map((item) => h('span', { key: item.id, className: 'bots-filechip' },
             item.kind === 'image' && item.url ? h('img', { src: item.url, alt: item.name }) : h(IconFile, { size: 14 }),
             h('span', { className: 'bots-filechipname' }, item.name, h('small', null, formatSize(item.size))),

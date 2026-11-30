@@ -20,7 +20,7 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.5.0
+## Novidades 1.5.1
 
 - permissões por bot: **somente leitura**, **leitura/escrita** e **root**;
 - root não pede aprovação; leitura/escrita sempre pedem em ações de risco;
@@ -28,6 +28,7 @@ O relatório de entrega, evidências e limitações está em
 - campo de texto cresce até 160 px, com **+**, anexo, menção e permissões dentro do input;
 - **digitar com a conversa aberta já escreve no campo**, sem precisar clicar nele;
 - **arrastar e soltar arquivos** no chat ou grupo já adiciona como anexo;
+- anexo aparece na hora com **barra e porcentagem de upload**, sem sumir antes de carregar;
 - **tempo de resposta visível** em cada resposta do bot;
 - **mensagens do usuário compactas**, com hora no canto inferior e sem crescimento no hover;
 - ações das mensagens só aparecem no hover; editar/reenviar e tentar novamente;
@@ -69,16 +70,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.5.0.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.5.1.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.5.0.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.5.1.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.5.0.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.5.1.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
