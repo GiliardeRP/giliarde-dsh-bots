@@ -123,8 +123,11 @@ export class BotRunner {
       state.dayTokens = 0
     }
     this.costs.set(bot.id, state)
-    if (state.hourTokens >= bot.limits.maxTokensHour) throw new Error(`limite de tokens/hora atingido (${state.hourTokens} ≥ ${bot.limits.maxTokensHour})`)
-    if (state.dayTokens >= bot.limits.maxTokensDay) throw new Error(`limite de tokens/dia atingido (${state.dayTokens} ≥ ${bot.limits.maxTokensDay})`)
+    const maxHour = Number(bot.limits.maxTokensHour)
+    const maxDay = Number(bot.limits.maxTokensDay)
+    // 0 significa ilimitado; não comparar com zero (todo consumo seria >= 0).
+    if (maxHour > 0 && state.hourTokens >= maxHour) throw new Error(`limite de tokens/hora atingido (${state.hourTokens} ≥ ${maxHour})`)
+    if (maxDay > 0 && state.dayTokens >= maxDay) throw new Error(`limite de tokens/dia atingido (${state.dayTokens} ≥ ${maxDay})`)
     return state
   }
 
@@ -175,7 +178,7 @@ export class BotRunner {
     const cost = this.costFor(bot.id)
     return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
 - No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
-- Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${bot.limits.maxTokensHour}/h e ${bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
+- Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
   }
 
   async callModel({ bot, system, messages, tools, signal }) {
@@ -213,6 +216,15 @@ export class BotRunner {
   }
 
   permissionDenied(bot, toolName, args) {
+    // A configuração e o journal de TODOS os bots ficam no DSH, não no
+    // workspace. Nenhuma ferramenta de agente pode editá-los ou lê-los,
+    // inclusive em Root: isso impediria um bot de alterar outro por baixo.
+    const argText = String(args?.command ?? args?.cmd ?? '') + '\n' + JSON.stringify(args ?? {})
+    const dshBots = /\.dsh[/\\]bots/iu.test(argText)
+    const stateFile = /(?:^|[/\\])(?:state|runtime)\.json\b/iu.test(argText) || /\.dsh[/\\]bots[/\\](?:state|runtime)(?:\.json)?\b/iu.test(argText)
+    if (dshBots && stateFile) {
+      return 'Acesso bloqueado: configuração/journal do DSH (state.json/runtime.json) não é acessível por ferramentas de bot. Use a interface humana.'
+    }
     const level = bot.permissionLevel ?? 'write'
     if (level === 'read') {
       const blocked = new Set(['bash', 'write', 'edit', 'create_bot', 'send_bot_message', 'computer_mouse', 'computer_type', 'computer_key', 'computer_open_app', 'computer_scroll'])
@@ -499,7 +511,11 @@ export class BotRunner {
     let traceToolCalls = Number(checkpoint?.trace?.toolCalls) || 0
     let traceErrors = Number(checkpoint?.trace?.errors) || 0
     let lastCallUsage = checkpoint?.trace?.contextTokens ? { inputTokens: 0, outputTokens: 0, totalTokens: checkpoint.trace.contextTokens } : { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-    const maxSteps = Math.max(1, Math.min(200, Number(bot.limits.maxSteps) || 24))
+    const configuredSteps = Number(bot.limits.maxSteps)
+    // 0 é uma escolha explícita de "sem limite de passos". O timeout do turno
+    // continua sendo a proteção contra execuções infinitas.
+    const maxSteps = configuredSteps === 0 ? Infinity : Math.max(1, Math.min(200, configuredSteps || 24))
+    const stepLimitLabel = maxSteps === Infinity ? '∞' : String(maxSteps)
     let messages = []
     const saveCheckpoint = (phase = 'between_steps', pendingTool = null, extra = {}) => {
       this.durable?.checkpointTurn(turn.id, {
@@ -602,7 +618,7 @@ export class BotRunner {
             continue
           }
           steps += 1
-          this.setStatus(bot.id, 'thinking', { task: `${call.name} (passo ${steps}/${maxSteps})` })
+          this.setStatus(bot.id, 'thinking', { task: `${call.name} (passo ${steps}/${stepLimitLabel})` })
           let args = {}
           try {
             args = call.arguments ? JSON.parse(call.arguments) : {}

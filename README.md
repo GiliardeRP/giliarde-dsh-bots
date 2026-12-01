@@ -20,8 +20,10 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.8.0
+## Novidades 1.8.1
 
+- limites `maxSteps`, tokens/hora e tokens/dia com **0 = ilimitado**;
+- ferramentas de bot bloqueadas de ler/editar `state.json` e `runtime.json`, mesmo em Root;
 - permissões por bot: **somente leitura**, **leitura/escrita** e **root**;
 - root não pede aprovação; leitura/escrita sempre pedem em ações de risco;
 - somente leitura bloqueia escrita/bash e responde o motivo;
@@ -103,7 +105,8 @@ Ferramentas novas:
 Limites efetivos:
 
 - turno: `bot.turnTimeoutMs` ou `turnTimeoutMs` (10–1800 s);
-- `maxSteps`: 1–200, aplicado pelo runner;
+- `maxSteps`: 0 = ilimitado; valores positivos são limitados a 200;
+- tokens/hora e tokens/dia: 0 = ilimitado;
 - bash/tool: `toolTimeoutMs` (máx. 600 s);
 - aprovação: segue o deadline do turno + 60 s de margem;
 - interbot aguardando: `interbotTimeoutMs`;
@@ -134,16 +137,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.0.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.1.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.0.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.1.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.8.0.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.8.1.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
@@ -172,6 +175,10 @@ Se `display` estiver configurado, ele se anexa a esse `DISPLAY`. O mouse/teclado
 são enviados por `xdotool`; a tela é capturada por `import` (ImageMagick) com single-flight. O Chrome
 é `browserCommand`, depois `DSH_BOTS_BROWSER`/`CHROME_PATH`, o Chrome do OpenClaw
 em `~/.openclaw/...` quando existir, ou `google-chrome`.
+
+## Proteção da configuração entre bots
+
+Ferramentas de agente bloqueiam referências diretas a `state.json` e `runtime.json` do diretório `.dsh/bots`, inclusive em Root. A checagem ocorre antes de executar bash, leitura, escrita ou edição. Isso fecha o caminho trivial de um bot alterar a configuração ou o histórico de outro por ferramenta, mas **não é isolamento de kernel**: um script executado pelo mesmo usuário do sistema ainda pode abrir esses arquivos. Para isolamento real, seria necessário executar as ferramentas em outro usuário/sandbox. Root continua sendo poder total sobre a máquina e deve ser concedido com cuidado.
 
 ## API
 

@@ -157,3 +157,46 @@ test('continuação automática sobrevive a unload e conclui uma vez', async () 
   await reloaded.close()
   await fs.rm(root, { recursive: true, force: true })
 })
+
+test('limites 0 significam ilimitado de fato', async () => {
+  const { root, store, durable } = await setup()
+  const b = defaultBot({ name: 'Sem Limite', computerUse: false, limits: { maxSteps: 0, maxTokensHour: 0, maxTokensDay: 0 }, turnTimeoutMs: 20000 })
+  assert.equal(b.limits.maxSteps, 0)
+  assert.equal(b.limits.maxTokensHour, 0)
+  store.upsertBot(b)
+  let calls = 0
+  const ctx = { llm: { async *stream() {
+    calls += 1
+    if (calls <= 26) {
+      yield { type: 'block-end', block: { type: 'tool-call', id: `call-${calls}`, name: 'bash', arguments: JSON.stringify({ command: 'true' }) } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+    } else {
+      yield { type: 'block-end', block: { type: 'text', text: 'fim' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  r.costs.set(b.id, { hourKey: Math.floor(Date.now()/3600000), hourTokens: 999999999, dayKey: new Date().toISOString().slice(0,10), dayTokens: 999999999 })
+  assert.doesNotThrow(() => r.checkBudget(b))
+  const result = await r.runTurn(b, { prompt: 'sem limite', chatKey: chatKeyForBot(b.id) })
+  assert.equal(result.text, 'fim')
+  assert.equal(calls, 27, 'o runner deve executar os 26 passos, não parar em 24')
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('bot não consegue ler nem editar state.json/runtime.json de outros bots', async () => {
+  const { root, store, durable } = await setup()
+  const a = await bot(store, 'Intruso'); a.permissionLevel = 'root'; store.upsertBot(a)
+  const b = await bot(store, 'Alvo')
+  b.limits.maxSteps = 7; store.upsertBot(b)
+  const r = runner(store, durable, echoCtx())
+  const tools = r.buildTools(a)
+  const args = { command: 'python3 - <<PY\nopen("/home/king/.dsh/bots/state.json","w").write("{}")\nPY' }
+  const result = await r.executeTool(a, tools.get('bash'), args, null, 'chat', null)
+  assert.equal(result.isError, true)
+  assert.match(result.content.map((block) => block.text).join(' '), /Acesso bloqueado/)
+  assert.equal(store.getBot(b.id).limits.maxSteps, 7)
+  const write = await r.executeTool(a, tools.get('write'), { path: '/home/king/.dsh/bots/state.json', content: '{}' }, null, 'chat', null)
+  assert.equal(write.isError, true)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})

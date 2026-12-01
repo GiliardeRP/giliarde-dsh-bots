@@ -1769,15 +1769,15 @@ window.__ModuleLoader__.load({
             )
           ),
           h('div', { className: 'bots-grid2' },
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Máximo de passos por tarefa'), h('input', { className: 'bots-input', type: 'number', value: form.maxSteps, onChange: (e) => setForm({ ...form, maxSteps: Number(e.target.value) }) })),
+            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Máximo de passos por tarefa (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxSteps, onChange: (e) => setForm({ ...form, maxSteps: Number(e.target.value) }) })),
             h('div', { className: 'bots-field' },
               h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
               h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
             )
           ),
           h('div', { className: 'bots-grid2' },
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Limite tokens/hora'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensHour, onChange: (e) => setForm({ ...form, maxTokensHour: Number(e.target.value) }) })),
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Limite tokens/dia'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensDay, onChange: (e) => setForm({ ...form, maxTokensDay: Number(e.target.value) }) }))
+            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Limite tokens/hora (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensHour, onChange: (e) => setForm({ ...form, maxTokensHour: Number(e.target.value) }) })),
+            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Limite tokens/dia (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensDay, onChange: (e) => setForm({ ...form, maxTokensDay: Number(e.target.value) }) }))
           ),
           error ? h('div', { className: 'bots-errorbox', style: { margin: 0 } }, error) : null,
           h('div', { className: 'bots-row', style: { justifyContent: 'flex-end' } },
@@ -1947,15 +1947,15 @@ window.__ModuleLoader__.load({
             )
           ),
           h('div', { className: 'bots-grid2' },
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Máximo de passos'), h('input', { className: 'bots-input', type: 'number', value: form.maxSteps, onChange: (e) => setForm({ ...form, maxSteps: Number(e.target.value) }) })),
+            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Máximo de passos (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxSteps, onChange: (e) => setForm({ ...form, maxSteps: Number(e.target.value) }) })),
             h('div', { className: 'bots-field' },
               h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
               h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
             )
           ),
           h('div', { className: 'bots-grid2' },
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/hora'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensHour, onChange: (e) => setForm({ ...form, maxTokensHour: Number(e.target.value) }) })),
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/dia'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensDay, onChange: (e) => setForm({ ...form, maxTokensDay: Number(e.target.value) }) }))
+            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/hora (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensHour, onChange: (e) => setForm({ ...form, maxTokensHour: Number(e.target.value) }) })),
+            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/dia (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensDay, onChange: (e) => setForm({ ...form, maxTokensDay: Number(e.target.value) }) }))
           ),
           h('div', { className: 'bots-field' },
             h('span', { className: 'bots-label' }, 'Skill padrão'),

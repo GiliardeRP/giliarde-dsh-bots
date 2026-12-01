@@ -134,9 +134,10 @@ function sanitizeBotInput(input) {
     turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 1800000),
     autonomy: input?.autonomy === 'proactive' ? 'proactive' : 'on_call',
     limits: {
-      maxSteps: toInt(input?.limits?.maxSteps, 24, 1, 200),
-      maxTokensHour: toInt(input?.limits?.maxTokensHour, 250000, 1000, 100000000),
-      maxTokensDay: toInt(input?.limits?.maxTokensDay, 1000000, 1000, 1000000000)
+      // 0 = ilimitado; valores positivos continuam limitados.
+      maxSteps: toInt(input?.limits?.maxSteps, 24, 0, 200),
+      maxTokensHour: toInt(input?.limits?.maxTokensHour, 250000, 0, 100000000),
+      maxTokensDay: toInt(input?.limits?.maxTokensDay, 1000000, 0, 1000000000)
     }
   }
 }
@@ -149,7 +150,9 @@ function publicBot(bot, runner) {
     status,
     cost: runner.costFor(bot.id),
     effectiveLimits: {
-      maxSteps: Math.max(1, Math.min(200, Number(bot.limits?.maxSteps) || 24)),
+      maxSteps: Number(bot.limits?.maxSteps) === 0 ? 0 : Math.max(1, Math.min(200, Number(bot.limits?.maxSteps) || 24)),
+      maxTokensHour: Number(bot.limits?.maxTokensHour) === 0 ? 0 : Math.max(1, Math.min(100000000, Number(bot.limits?.maxTokensHour) || 250000)),
+      maxTokensDay: Number(bot.limits?.maxTokensDay) === 0 ? 0 : Math.max(1, Math.min(1000000000, Number(bot.limits?.maxTokensDay) || 1000000)),
       turnTimeoutMs: Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || 600000))
     },
     memoryCount: 0

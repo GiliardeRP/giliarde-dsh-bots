@@ -56,9 +56,10 @@ export function defaultBot(partial = {}) {
     permissionLevel: ['read', 'write', 'root'].includes(partial.permissionLevel) ? partial.permissionLevel : 'write',
     turnTimeoutMs: toInt(partial.turnTimeoutMs, 600000, 10000, 1800000),
     limits: {
-      maxSteps: toInt(partial.limits?.maxSteps, 24, 1, 200),
-      maxTokensHour: toInt(partial.limits?.maxTokensHour, 250000, 1000, 100000000),
-      maxTokensDay: toInt(partial.limits?.maxTokensDay, 1000000, 1000, 1000000000)
+      // 0 = ilimitado; valores positivos continuam limitados.
+      maxSteps: toInt(partial.limits?.maxSteps, 24, 0, 200),
+      maxTokensHour: toInt(partial.limits?.maxTokensHour, 250000, 0, 100000000),
+      maxTokensDay: toInt(partial.limits?.maxTokensDay, 1000000, 0, 1000000000)
     },
     paused: Boolean(partial.paused),
     canManage: partial.canManage === true,
