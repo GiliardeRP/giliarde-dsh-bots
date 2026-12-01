@@ -1713,7 +1713,7 @@ window.__ModuleLoader__.load({
     function NewBotModal({ store, onClose }) {
       const [form, setForm] = useState({
         name: '', description: '', personality: 'Você é um bot autônomo, direto, curioso e prestativo. Fale em português do Brasil.',
-        provider: 'deepseek-official', model: 'deepseek-flash', computerUse: true, autonomy: 'on_call',
+        provider: 'deepseek-official', model: 'deepseek-flash', computerUse: true, autonomy: 'on_call', autoLearn: false,
         maxSteps: 24, maxTokensHour: 250000, maxTokensDay: 1000000
       })
       const [avatar, setAvatar] = useState(null)
@@ -1733,6 +1733,7 @@ window.__ModuleLoader__.load({
           computerUse: form.computerUse,
           canManage: form.canManage,
           autonomy: form.autonomy,
+          autoLearn: form.autoLearn === true,
           limits: { maxSteps: form.maxSteps, maxTokensHour: form.maxTokensHour, maxTokensDay: form.maxTokensDay },
           ...(avatar ? { avatar } : {})
         }).then(() => onClose()).catch((err) => setError(err.message)).finally(() => setBusy(false))
@@ -1773,6 +1774,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-field' },
               h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
               h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
+              ,h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.autoLearn, onChange: (e) => setForm({ ...form, autoLearn: e.target.checked }) }), 'Auto aprendizado (registrar erros)')
             )
           ),
           h('div', { className: 'bots-grid2' },
@@ -1869,6 +1871,7 @@ window.__ModuleLoader__.load({
         computerUse: bot.computerUse !== false,
         canManage: bot.canManage === true,
         autonomy: bot.autonomy ?? 'on_call',
+        autoLearn: bot.autoLearn === true,
         maxSteps: bot.limits?.maxSteps ?? 24,
         maxTokensHour: bot.limits?.maxTokensHour ?? 250000,
         maxTokensDay: bot.limits?.maxTokensDay ?? 1000000,
@@ -1889,7 +1892,8 @@ window.__ModuleLoader__.load({
           computerUse: bot.computerUse !== false,
           canManage: bot.canManage === true,
           autonomy: bot.autonomy ?? 'on_call',
-            maxSteps: bot.limits?.maxSteps ?? 24,
+          autoLearn: bot.autoLearn === true,
+          maxSteps: bot.limits?.maxSteps ?? 24,
           maxTokensHour: bot.limits?.maxTokensHour ?? 250000,
           maxTokensDay: bot.limits?.maxTokensDay ?? 1000000,
           disabledTools: bot.disabledTools ?? []
@@ -1910,6 +1914,7 @@ window.__ModuleLoader__.load({
           computerUse: form.computerUse,
           canManage: form.canManage,
           autonomy: form.autonomy,
+          autoLearn: form.autoLearn === true,
           limits: { maxSteps: form.maxSteps, maxTokensHour: form.maxTokensHour, maxTokensDay: form.maxTokensDay },
           disabledTools: form.disabledTools
         }).then(() => { onChanged?.(); }).catch((err) => setError(err.message)).finally(() => setBusy(false))
@@ -1951,6 +1956,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-field' },
               h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
               h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
+              ,h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.autoLearn, onChange: (e) => setForm({ ...form, autoLearn: e.target.checked }) }), 'Auto aprendizado (registrar erros)')
             )
           ),
           h('div', { className: 'bots-grid2' },

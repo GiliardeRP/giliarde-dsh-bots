@@ -53,6 +53,7 @@ export function defaultBot(partial = {}) {
     disabledTools: Array.isArray(partial.disabledTools) ? partial.disabledTools : ['ask_user_question', 'exit_plan_mode'],
     computerUse: partial.computerUse !== false,
     autonomy: partial.autonomy === 'proactive' ? 'proactive' : 'on_call',
+    autoLearn: partial.autoLearn === true,
     permissionLevel: ['read', 'write', 'root'].includes(partial.permissionLevel) ? partial.permissionLevel : 'write',
     turnTimeoutMs: toInt(partial.turnTimeoutMs, 600000, 10000, 1800000),
     limits: {
@@ -281,11 +282,19 @@ export class BotsStore {
     return this.state.memories[botId] ?? []
   }
 
-  addMemory(botId, text, source = 'auto') {
-    const memory = { id: uid('mem'), botId, text: String(text).slice(0, 4000), source, createdAt: now() }
+  addMemory(botId, text, source = 'auto', meta = {}) {
+    const memory = { id: uid('mem'), botId, text: String(text).slice(0, 4000), source, meta, createdAt: now(), lastSeen: now(), hits: 1 }
     if (!this.state.memories[botId]) this.state.memories[botId] = []
     this.state.memories[botId].push(memory)
     if (this.state.memories[botId].length > 200) this.state.memories[botId] = this.state.memories[botId].slice(-200)
+    this.scheduleSave()
+    return memory
+  }
+
+  touchMemory(botId, id, patch = {}) {
+    const memory = (this.state.memories[botId] ?? []).find((item) => item.id === id)
+    if (!memory) return null
+    Object.assign(memory, patch, { lastSeen: now(), hits: (Number(memory.hits) || 1) + 1 })
     this.scheduleSave()
     return memory
   }

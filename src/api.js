@@ -133,6 +133,7 @@ function sanitizeBotInput(input) {
     accessMode: input?.accessMode === 'full' ? 'full' : 'confirm',
     turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 1800000),
     autonomy: input?.autonomy === 'proactive' ? 'proactive' : 'on_call',
+    autoLearn: input?.autoLearn === true,
     limits: {
       // 0 = ilimitado; valores positivos continuam limitados.
       maxSteps: toInt(input?.limits?.maxSteps, 24, 0, 200),

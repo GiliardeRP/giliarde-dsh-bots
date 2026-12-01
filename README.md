@@ -20,8 +20,10 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.8.1
+## Novidades 1.8.2
 
+- **auto aprendizado por bot**: erros de ferramentas, JSON inválido, ferramenta desconhecida e falhas de turno viram memórias deduplicadas e entram no prompt seguinte;
+- checkbox **Auto aprendizado** na configuração do bot (novos bots começam desligados);
 - limites `maxSteps`, tokens/hora e tokens/dia com **0 = ilimitado**;
 - ferramentas de bot bloqueadas de ler/editar `state.json` e `runtime.json`, mesmo em Root;
 - permissões por bot: **somente leitura**, **leitura/escrita** e **root**;
@@ -137,16 +139,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.1.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.2.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.1.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.2.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.8.1.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.8.2.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
@@ -175,6 +177,18 @@ Se `display` estiver configurado, ele se anexa a esse `DISPLAY`. O mouse/teclado
 são enviados por `xdotool`; a tela é capturada por `import` (ImageMagick) com single-flight. O Chrome
 é `browserCommand`, depois `DSH_BOTS_BROWSER`/`CHROME_PATH`, o Chrome do OpenClaw
 em `~/.openclaw/...` quando existir, ou `google-chrome`.
+
+## Auto aprendizado
+
+Quando `autoLearn` está ligado no bot, cada erro observável gera uma memória estruturada:
+
+- estágio (`tool` ou `turn`), ferramenta, erro redigido e dica de correção;
+- fingerprint do erro para **não duplicar** a mesma lição;
+- contador de repetições (`hits`) e data da última ocorrência;
+- auditoria `auto-learn` e evento `memory.auto_learn`;
+- as últimas lições automáticas entram no system prompt junto das memórias manuais.
+
+Cancelamentos humanos, unload, kill switch e bot pausado não viram lição. O aprendizado é uma instrução persistente; não é uma garantia de que o modelo nunca repetirá o erro.
 
 ## Proteção da configuração entre bots
 

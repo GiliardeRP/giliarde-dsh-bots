@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { now, redact, truncate } from './util.js'
 import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
@@ -169,7 +170,10 @@ export class BotRunner {
   }
 
   systemPrompt(bot, kind, groupId) {
-    const memories = this.store.getMemories(bot.id).slice(-25)
+    const allMemories = this.store.getMemories(bot.id)
+    const manualMemories = allMemories.filter((item) => item.source !== 'auto-learn').slice(-15)
+    const learnedMemories = allMemories.filter((item) => item.source === 'auto-learn').slice(-10)
+    const memories = [...manualMemories, ...learnedMemories]
     const memory = memories.length ? `\n\nMEMÓRIA PERSISTENTE:\n${memories.map((item) => `- ${item.text}`).join('\n')}` : ''
     const group = groupId ? this.store.getGroup(groupId) : null
     const groupBlock = group
@@ -235,6 +239,42 @@ export class BotRunner {
       if (/\b(?:sudo|su|pkexec|doas)\b/u.test(command)) return 'Permissão leitura/escrita não permite root. Selecione Root no botão de permissões.'
     }
     return null
+  }
+
+  learnFromError(bot, { error, tool = null, args = null, stage = 'tool', turnId = null } = {}) {
+    if (!bot?.autoLearn) return null
+    const raw = String(error ?? '').replace(/\s+/gu, ' ').trim()
+    if (!raw) return null
+    // Controles do humano e unload não são erros que o modelo deva "aprender".
+    if (/cancelad|plugin de bots descarregado|kill switch|bot pausado|fila do bot cheia|abortad/iu.test(raw)) return null
+    const message = redact(truncate(raw, 700))
+    const normalized = message.toLowerCase().replace(/[0-9a-f]{8,}/gu, '<id>').replace(/\d+/gu, '<n>').slice(0, 400)
+    const fingerprint = createHash('sha1').update(`${stage}|${tool ?? ''}|${normalized}`).digest('hex').slice(0, 16)
+    const existing = this.store.getMemories(bot.id).find((item) => item.meta?.fingerprint === fingerprint)
+    if (existing) {
+      this.store.touchMemory(bot.id, existing.id, { lastError: message })
+      this.store.addAudit({ kind: 'auto-learn-repeat', botId: bot.id, turnId, tool: tool ?? 'turn', args: redact(args), risk: null, result: truncate(message, 300) })
+      return existing
+    }
+    const hint = /aprova|confirm|negad|denied/iu.test(message)
+      ? 'Não repita a mesma ação sem nova aprovação; peça revisão ou use outra rota.'
+      : /permiss|somente leitura|root/iu.test(message)
+        ? 'Respeite o nível de permissão; eleve ou peça ao humano em vez de insistir.'
+        : /timeout|tempo máximo/iu.test(message)
+          ? 'Divida a tarefa, reduza o escopo ou aumente o timeout de forma consciente.'
+          : /json|argumentos/iu.test(message)
+            ? 'Gere argumentos JSON válidos antes de chamar a ferramenta.'
+            : /desconhecid|desligad|not found/iu.test(message)
+              ? 'Não chame ferramenta ausente/desabilitada; escolha uma alternativa disponível.'
+              : /limite de tokens|limite de passos/iu.test(message)
+                ? 'Reduza o escopo ou peça autorização para elevar o limite.'
+                : 'Verifique a pré-condição e não repita o mesmo comando sem mudar a abordagem.'
+    const text = `[auto-aprendizado] ${stage}${tool ? ` ${tool}` : ''}: ${message} → ${hint}`
+    const memory = this.store.addMemory(bot.id, text, 'auto-learn', { fingerprint, stage, tool, turnId, error: message })
+    this.store.addAudit({ kind: 'auto-learn', botId: bot.id, turnId, tool: tool ?? 'turn', args: redact(args), risk: null, result: truncate(text, 500) })
+    this.recordEvent('memory.auto_learn', { turnId, data: { memoryId: memory.id, tool, stage, error: truncate(message, 300) } })
+    this.emit({ type: 'memory.updated', botId: bot.id, memory })
+    return memory
   }
 
   async executeTool(bot, tool, args, signal, kind, groupId, turnId = null, toolCallId = null) {
@@ -626,6 +666,7 @@ export class BotRunner {
             traceToolCalls += 1
             traceErrors += 1
             traceSteps.push({ type: 'tool', label: call.name, detail: 'argumentos JSON inválidos', startOffsetMs: now() - traceStartedAt, durationMs: 1, status: 'error' })
+            this.learnFromError(bot, { error: `argumentos JSON inválidos para ${call.name}`, tool: call.name, args: call.arguments, stage: 'tool', turnId: turn.id })
             messages.push({
               role: 'tool',
               source: { kind: 'tool', callId: call.id },
@@ -654,6 +695,7 @@ export class BotRunner {
             traceToolCalls += 1
             traceErrors += 1
             traceSteps.push({ type: 'tool', label: call.name, detail: 'ferramenta desconhecida ou desligada', startOffsetMs: now() - traceStartedAt, durationMs: 1, status: 'error' })
+            this.learnFromError(bot, { error: `ferramenta desconhecida ou desligada: ${call.name}`, tool: call.name, args, stage: 'tool', turnId: turn.id })
             messages.push({
               role: 'tool',
               source: { kind: 'tool', callId: call.id },
@@ -672,6 +714,7 @@ export class BotRunner {
           if (!controller.signal.aborted) toolInFlight = false
           toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: tool.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
           this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), replaySafe: tool.replaySafe === true } })
+          if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1
           traceSteps.push({ type: 'tool', label: call.name, detail: truncate(JSON.stringify(args), 120), startOffsetMs: toolStart - traceStartedAt, durationMs: Math.max(1, now() - toolStart), status: outcome.isError ? 'error' : 'ok' })
@@ -770,6 +813,7 @@ export class BotRunner {
         endedAt: now(),
         step: steps
       })
+      if (!cancelled && !interrupted) this.learnFromError(bot, { error: message, stage: 'turn', turnId: turn.id })
       this.recordEvent(cancelled ? 'turn.cancelled' : interrupted ? 'turn.interrupted' : 'turn.failed', { turnId: turn.id, jobId: turn.jobId, data: { error: truncate(message, 500), step: steps } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()

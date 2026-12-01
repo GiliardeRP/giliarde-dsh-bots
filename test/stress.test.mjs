@@ -200,3 +200,48 @@ test('bot não consegue ler nem editar state.json/runtime.json de outros bots', 
   assert.equal(write.isError, true)
   await durable.close(); await fs.rm(root, { recursive: true, force: true })
 })
+
+test('auto aprendizado registra erro, deduplica e injeta no prompt', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Aprendiz')
+  b.autoLearn = true
+  store.upsertBot(b)
+  let mode = 'tool'
+  const ctx = { llm: { async *stream(options) {
+    if (mode === 'tool') {
+      yield { type: 'block-end', block: { type: 'tool-call', id: 'read-missing', name: 'read', arguments: JSON.stringify({ path: '/nao/existe.txt' }) } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      mode = 'final'
+    } else {
+      yield { type: 'block-end', block: { type: 'text', text: 'ok' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      mode = 'tool'
+    }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const first = await r.runTurn(b, { prompt: 'teste', chatKey: chatKeyForBot(b.id) })
+  let memories = store.getMemories(b.id)
+  assert.equal(memories.filter((m) => m.source === 'auto-learn').length, 1)
+  assert.match(memories.find((m) => m.source === 'auto-learn').text, /auto-aprendizado/)
+  assert.match(r.systemPrompt(b, 'direct'), /auto-aprendizado/)
+  await r.runTurn(b, { prompt: 'teste 2', chatKey: chatKeyForBot(b.id) })
+  memories = store.getMemories(b.id)
+  assert.equal(memories.filter((m) => m.source === 'auto-learn').length, 1, 'erro repetido não deve criar memória duplicada')
+  assert.ok(memories.find((m) => m.source === 'auto-learn').hits >= 2)
+  assert.ok(durable.listEvents({ limit: 200 }).some((event) => event.type === 'memory.auto_learn'))
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('auto aprendizado desligado não registra nada', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Sem Aprendizado')
+  b.autoLearn = false; store.upsertBot(b)
+  const ctx = { llm: { async *stream() {
+    yield { type: 'block-end', block: { type: 'tool-call', id: 'read-missing-2', name: 'read', arguments: JSON.stringify({ path: '/nao/existe-2.txt' }) } }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  await r.runTurn(b, { prompt: 'teste', chatKey: chatKeyForBot(b.id) })
+  assert.equal(store.getMemories(b.id).filter((m) => m.source === 'auto-learn').length, 0)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
