@@ -260,11 +260,16 @@ window.__ModuleLoader__.load({
 .bots-interbothead svg{color:#9db1ff;flex:0 0 auto}.bots-interbothead b{color:#e2ebf9;font-weight:600}
 .bots-interbotarrow{color:#7f8fa6}.bots-interbothead .bots-hint{margin-left:auto;font-size:9.5px}
 .bots-interbotbadge{font-size:9px;text-transform:uppercase;letter-spacing:.04em;padding:1px 5px;border-radius:999px;border:1px solid rgba(148,163,184,.25);color:#9fb0c9;background:rgba(255,255,255,.04)}
+.bots-interbotcount{font-size:9px;color:#8fa0b7;padding:0 3px}
 .bots-interbotbadge.active{color:#9fe6d1;border-color:rgba(62,230,176,.3);background:rgba(62,230,176,.09)}
 .bots-interbotbadge.done{color:#a7f3d0;border-color:rgba(62,230,176,.22);background:rgba(62,230,176,.06)}
 .bots-interbottext{font-size:11.5px;color:#aebed6;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bots-interbotactivity{font-size:10.5px;color:#8fe9d2;margin-top:3px}
-.bots-interbotthread{display:flex;flex-direction:column;gap:9px;max-height:56vh;overflow:auto;padding:2px}
+.bots-chatmodal{position:absolute;inset:0;z-index:24;display:flex;align-items:center;justify-content:center;padding:18px}
+.bots-chatmodalbackdrop{position:absolute;inset:0;background:rgba(4,8,14,.72);backdrop-filter:blur(3px)}
+.bots-chatmodalpanel{position:relative;width:min(760px,calc(100% - 24px));max-height:78%;overflow:auto;background:linear-gradient(180deg,#111a28,#0b111a);border:1px solid var(--b-line);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.6);padding:13px}
+.bots-chatmodalhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:9px;color:#e6eef9;font-size:13px}
+.bots-interbotthread{display:flex;flex-direction:column;gap:9px;max-height:62vh;overflow:auto;padding:2px}
 .bots-interbotitem{background:rgba(255,255,255,.035);border:1px solid var(--b-line2);border-radius:10px;padding:9px 11px}
 .bots-interbotitem.reply{background:rgba(62,230,176,.05);border-color:rgba(62,230,176,.16)}
 .bots-interbotitemhead{font-size:10.5px;color:#8fa0b7;margin-bottom:4px}.bots-interbotitemhead b{color:#dbe7f5}.bots-interbotitemhead .bots-hint{font-size:10px}
@@ -1064,7 +1069,8 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function InterbotCard({ record, status, onOpen }) {
+    function InterbotCard({ group, status, onOpen }) {
+      const record = group.latest
       const active = !record.reply && ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status)
       const badge = record.reply ? 'respondeu' : active ? 'executando' : 'enviado'
       return h('div', { className: 'bots-interbotmsg', role: 'button', tabIndex: 0, onClick: onOpen, onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen?.() } }, title: 'Abrir conversa entre os bots' },
@@ -1073,6 +1079,7 @@ window.__ModuleLoader__.load({
           h('b', null, record.fromName),
           h('span', { className: 'bots-interbotarrow' }, '→'),
           h('b', null, record.toName),
+          group.records.length > 1 ? h('span', { className: 'bots-interbotcount' }, `${group.records.length} msgs`) : null,
           h('span', { className: cx('bots-interbotbadge', active && 'active', record.reply && 'done') }, badge),
           h('span', { className: 'bots-hint' }, clock(record.createdAt))
         ),
@@ -1081,16 +1088,20 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function InterbotModal({ record, records, onClose }) {
-      const pair = records
-        .filter((item) => (item.fromBotId === record.fromBotId && item.toBotId === record.toBotId) || (item.fromBotId === record.toBotId && item.toBotId === record.fromBotId))
-        .slice()
-        .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
-      return h(Modal, { title: `${record.fromName} ↔ ${record.toName}`, onClose, wide: true },
-        h('div', { className: 'bots-interbotthread' }, pair.map((item) => h('div', { key: item.id, className: cx('bots-interbotitem', item.reply && 'reply') },
-          h('div', { className: 'bots-interbotitemhead' }, h('b', null, item.fromName), h('span', null, ' → '), h('b', null, item.toName), h('span', { className: 'bots-hint' }, ` · ${clock(item.createdAt)}`)),
-          h('div', { className: 'bots-interbotitembody' }, renderRich(item.text))
-        )))
+    function InterbotModal({ group, onClose }) {
+      const pair = group.records.slice().sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+      return h('div', { className: 'bots-chatmodal' },
+        h('div', { className: 'bots-chatmodalbackdrop', onClick: onClose }),
+        h('div', { className: 'bots-chatmodalpanel' },
+          h('div', { className: 'bots-chatmodalhead' },
+            h('div', null, h('b', null, `${pair[0]?.fromName ?? ''} ↔ ${pair[0]?.toName ?? ''}`), h('div', { className: 'bots-hint' }, `${pair.length} mensagens entre os bots`)),
+            h('button', { className: 'bots-x', onClick: onClose, 'aria-label': 'Fechar conversa' }, '×')
+          ),
+          h('div', { className: 'bots-interbotthread' }, pair.map((item) => h('div', { key: item.id, className: cx('bots-interbotitem', item.reply && 'reply') },
+            h('div', { className: 'bots-interbotitemhead' }, h('b', null, item.fromName), h('span', null, ' → '), h('b', null, item.toName), h('span', { className: 'bots-hint' }, ` · ${clock(item.createdAt)}`)),
+            h('div', { className: 'bots-interbotitembody' }, renderRich(item.text))
+          )))
+        )
       )
     }
 
@@ -1580,10 +1591,24 @@ window.__ModuleLoader__.load({
         const el = listRef.current
         if (el) el.scrollTop = el.scrollHeight
       }, [messages.length, network.length, typing, approvals.length, atBottom])
+      const groupedNetwork = useMemo(() => {
+        const groups = new Map()
+        for (const record of network) {
+          const key = [record.fromBotId, record.toBotId].sort().join('|')
+          const current = groups.get(key)
+          if (!current) groups.set(key, { key, records: [record], latest: record, at: new Date(record.createdAt).getTime() || 0 })
+          else {
+            current.records.push(record)
+            current.latest = record
+            current.at = new Date(record.createdAt).getTime() || current.at
+          }
+        }
+        return [...groups.values()]
+      }, [network])
       const timeline = useMemo(() => [
         ...messages.map((message, index) => ({ kind: 'message', message, index, at: new Date(message.createdAt).getTime() || 0 })),
-        ...network.map((record) => ({ kind: 'network', record, at: new Date(record.createdAt).getTime() || 0 }))
-      ].sort((a, b) => a.at - b.at), [messages, network])
+        ...groupedNetwork.map((group) => ({ kind: 'network', group, at: group.at }))
+      ].sort((a, b) => a.at - b.at), [messages, groupedNetwork])
       useEffect(() => {
         if (!typing) return
         const timer = setInterval(() => setTick((value) => value + 1), 1000)
@@ -1625,10 +1650,10 @@ window.__ModuleLoader__.load({
             h('p', null, 'Envie a primeira mensagem para começar.')
           ) : timeline.map((item) => {
             if (item.kind === 'network') return h(InterbotCard, {
-              key: item.record.id,
-              record: item.record,
-              status: statuses[item.record.toBotId],
-              onOpen: () => setNetworkRecord(item.record)
+              key: item.group.key,
+              group: item.group,
+              status: statuses[item.group.latest.toBotId],
+              onOpen: () => setNetworkRecord(item.group)
             })
             const message = item.message
             const index = item.index
@@ -1658,7 +1683,7 @@ window.__ModuleLoader__.load({
         !atBottom && messages.length > 0 ? h('button', { className: 'bots-jump', onClick: scrollToBottom, title: 'Ir para as últimas mensagens', 'aria-label': 'Ir para as últimas mensagens' }, h(IconChevronDown, { size: 18 })) : null
         ),
         h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles }),
-        networkRecord ? h(InterbotModal, { record: networkRecord, records: network, onClose: () => setNetworkRecord(null) }) : null
+        networkRecord ? h(InterbotModal, { group: networkRecord, onClose: () => setNetworkRecord(null) }) : null
       )
     }
 
