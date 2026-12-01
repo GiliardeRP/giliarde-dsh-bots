@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { BotsStore, defaultBot, chatKeyForBot } from '../src/store.js'
 import { DurableRuntime } from '../src/durable.js'
 import { BotRunner } from '../src/agent-runner.js'
@@ -416,4 +417,36 @@ test('soft cap encerra com marcador e grava métrica', async () => {
   assert.equal(metric.turnId,result.turnId)
   assert.equal(metric.levelUsed,3)
   await durable.close(); await fs.rm(root,{recursive:true,force:true})
+})
+
+test('job vazio falha e contrato OK é validado por bytes/md5', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Contrato')
+  const r = runner(store, durable, echoCtx())
+  const empty = await r.validateInterbotReply('')
+  assert.equal(empty.ok, false)
+  const partial = await r.validateInterbotReply('PARCIAL faltou index.html')
+  assert.equal(partial.ok, false)
+  const file = path.join(root, 'workspaces/shared/ok.txt')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, 'abc')
+  const md5 = createHash('md5').update('abc').digest('hex')
+  const valid = await r.validateInterbotReply(`OK ok.txt 3 ${md5}`, { expectArtifact: true })
+  assert.equal(valid.ok, true)
+  const missing = await r.validateInterbotReply('Feito, só texto', { expectArtifact: true })
+  assert.equal(missing.ok, false)
+  assert.equal(r.isTerminalDelivery('STATUS DONE'), true)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('especialista root não pede aprovação humana para ação destrutiva; recebe bloqueio do gestor', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Especialista')
+  b.permissionLevel = 'root'; b.canManage = false; store.upsertBot(b)
+  const r = runner(store, durable, echoCtx())
+  const tools = r.buildTools(b)
+  const outcome = await r.executeTool(b, tools.get('bash'), { command: 'rm -rf /tmp/dsh-nao-existe' }, null, 'direct', null)
+  assert.equal(outcome.isError, true)
+  assert.match(outcome.content[0].text, /bloqueada para especialista/i)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
 })

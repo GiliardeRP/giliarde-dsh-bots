@@ -70,7 +70,7 @@ export class BotRunner {
   checkStuckTurns() {
     for (const [botId, controller] of this.controllers) {
       const bot = this.store.getBot(botId)
-      const limit = Math.max(10000, Math.min(1800000, Number(bot?.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS)) + 30000
+      const limit = Math.max(10000, Math.min(3600000, Number(bot?.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS)) + 30000
       const started = this.turnStartedAt.get(botId)
       if (!started || controller.signal.aborted) continue
       if (now() - started <= limit) continue
@@ -183,6 +183,19 @@ export class BotRunner {
       ? `\n\nGRUPO ATUAL: "${group.name}" (${group.topic || 'sem tema'}). Membros: ${group.memberBotIds.map((id) => this.store.getBot(id)?.name).filter(Boolean).join(', ')}.\nModo: ${group.mode === 'free' ? 'conversa livre' : 'só quando o humano falar'}.\nSe realmente não tiver nada a acrescentar, responda exatamente: PASS — mas não use PASS para evitar participar; reaja às mensagens dos outros bots.`
       : ''
     const cost = this.costFor(bot.id)
+    const teamBlock = bot.canManage
+      ? `MODO ATLAS — HUMANO DIRETO:
+- Fale com Giliarde em pt-BR normal, cordial e completo. Nada de caveman com ele.
+- Responda perguntas no meio da produção com o estado real, sem texto padronizado.
+- Especialistas falam com você, não com Giliarde. Você aprova desvios, estilos e retries.
+- Ações destrutivas: decida você; só leve ao Giliarde se for irreversível de verdade.
+- Entregue um vídeo pronto, com link, duração e "gostou? se quiser mudar, diga o trecho".`
+      : `MODO EQUIPE — TERSE ENTRE BOTS:
+- Responda em pt-BR, curto e técnico. Sem saudação, hedge, despedida ou repetição.
+- Seu único contato é o Atlas. Nunca peça "vai", A/B, aprovação ou permissão ao Giliarde.
+- Em dúvida, pergunte ao Atlas com um dado específico.
+- Não peça confirmação para ler, rascunhar ou rodar local; só ação destrutiva vai ao Atlas.
+- Entregue uma vez, com contrato verificável; sem loop de ack.`
     return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO DE TRABALHO (ao lado do humano):
 - Em pedido de trabalho, antes da primeira ferramenta, envie UM ack curto e natural com 'chat_reply'. Em papo trivial, responda direto.
 - Antes de cada etapa relevante, chame 'status_update' com 2 a 6 palavras no gerúndio, no idioma do humano. Não repita o mesmo texto e não invente atividade.
@@ -191,11 +204,11 @@ export class BotRunner {
 - Em ação irreversível (push, MR, envio, apagar, pagar, publicar), mostre o preview e espere OK antes.
 - Ao terminar, limpe o status com 'status_update' vazio e entregue o resultado no chat.
 
-MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
+${teamBlock}\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
 - Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.
 - Eficiência de arquivos: estrutura repetitiva -> run_script com gerador/template; mudança pequena -> edit ancorado; conteúdo novo e único em lote -> write_many; write inteiro só para arquivo novo/grande. Valide sintaxe no mesmo turno. Não escreva um arquivo por turno por padrão.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
-- No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
-- Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
+- No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem autorização do Atlas/gestor; o sistema pode pedir confirmação automaticamente.
+- Não crie arquivos, sites, protótipos ou código sem pedido explícito do Atlas/humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
   }
 
   async callModel({ bot, system, messages, tools, signal }) {
@@ -294,6 +307,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const blocked = this.permissionDenied(bot, tool.name, args)
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
+    if (risk && bot.permissionLevel === 'root' && !bot.canManage && ['rm_force', 'outbound_message', 'package_install', 'system_config'].includes(risk)) {
+      return { content: [{ type: 'text', text: `Ação sensível (${risk}) bloqueada para especialista. O Atlas deve decidir e executar; não peça aprovação ao Giliarde.` }], isError: true }
+    }
     if (risk && bot.permissionLevel !== 'root') {
       if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Esperando você aprovar', detail: `${tool.name}: ${risk}`, tool: tool.name })
       const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId, replaySafe: tool.replaySafe === true })
@@ -609,7 +625,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const turn = run ?? this.durable?.getTurn(run?.id)
     if (!turn) throw new Error('execução sem journal')
     const checkpoint = turn.checkpoint ?? null
-    const timeoutMs = Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
+    const timeoutMs = Math.max(10000, Math.min(3600000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
     const deadlineAt = Number(turn.deadlineAt) || (now() + timeoutMs)
     const controller = new AbortController()
     this.controllers.set(bot.id, controller)
@@ -1029,7 +1045,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const bot = defaultBot({
       name,
       description: String(input?.description ?? 'Criado por ' + manager.name).slice(0, 600),
-      personality: String(input?.personality ?? 'Você é um bot autônomo, direto e útil. Fale em português do Brasil.').slice(0, 6000),
+      personality: String(input?.personality ?? 'Você é um bot autônomo, direto e útil. Fale em português do Brasil.').slice(0, 24000),
       computerUse: input?.computerUse === true,
       createdBy: manager.id
     })
@@ -1138,14 +1154,15 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
   }
 
-  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null } = {}) {
+  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null, expectArtifact = false } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
+    const maxInterbotDepth = Math.max(1, Number(this.config.interbotDepth) || 8)
     const depth = this.interbotDepth.get(fromBot.id) ?? 0
-    if (depth >= 3) throw new Error('limite de encadeamento entre bots atingido')
+    if (depth >= maxInterbotDepth) throw new Error(`limite de encadeamento entre bots atingido (${maxInterbotDepth})`)
     const parentTurn = parentTurnId ? this.durable?.getTurn(parentTurnId) : null
     const chainDepth = Number(parentTurn?.meta?.jobDepth ?? 0) + 1
-    if (chainDepth > 3) throw new Error('limite de encadeamento automático de jobs atingido')
+    if (chainDepth > maxInterbotDepth) throw new Error(`limite de encadeamento automático de jobs atingido (${maxInterbotDepth})`)
     const job = this.durable?.createJob({
       fromBotId: fromBot.id,
       fromName: fromBot.name,
@@ -1155,6 +1172,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       wait,
       parentTurnId,
       autoContinue: autoContinue ?? !wait,
+      expectArtifact: expectArtifact === true,
       depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     const message = this.store.addInterbot({
@@ -1197,6 +1215,36 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     return { jobId: job.id, status: 'queued' }
   }
 
+  async validateInterbotReply(reply, { expectArtifact = false } = {}) {
+    const value = String(reply ?? '').trim()
+    if (!value) return { ok: false, error: 'job sem resultado (result vazio)' }
+    if (/^\s*(?:PARCIAL|BLOQUEIO|SEM_ESCRITA)\b/imu.test(value) || /\bPARCIAL\b/iu.test(value)) {
+      return { ok: false, error: 'job entregou PARCIAL/BLOQUEIO; Atlas deve redespachar', partial: true }
+    }
+    const contract = /(?:^|\n)\s*OK\s+(\S+)\s+(\d+)\s+([a-f0-9]{16,})\s*$/imu.exec(value)
+    if (contract) {
+      try {
+        const file = path.isAbsolute(contract[1]) ? contract[1] : path.resolve(this.store.sharedWorkspace(), contract[1])
+        const stat = await fs.stat(file)
+        if (stat.size !== Number(contract[2])) return { ok: false, error: `contrato OK: tamanho diverge (${stat.size} != ${contract[2]})` }
+        const md5 = createHash('md5').update(await fs.readFile(file)).digest('hex')
+        if (md5 !== contract[3].toLowerCase()) return { ok: false, error: 'contrato OK: md5 diverge' }
+        return { ok: true, contract: { path: file, bytes: stat.size, md5 } }
+      } catch (error) {
+        return { ok: false, error: `contrato OK inválido: ${error.message}` }
+      }
+    }
+    if (expectArtifact) return { ok: false, error: 'job sem linha de contrato OK path bytes md5' }
+    return { ok: true }
+  }
+
+  isTerminalDelivery(text) {
+    const value = String(text ?? '').trim()
+    return /STATUS\s*DONE/iu.test(value)
+      || /^\s*PRONTO\b/imu.test(value)
+      || /(?:^|\n)\s*OK\s+\S+\s+\d+\s+[a-f0-9]{16,}\s*$/imu.test(value)
+  }
+
   async runInterbotJob(job, fromBot, toBot, text, signal) {
     const depth = (this.interbotDepth.get(toBot.id) ?? 0) + 1
     this.interbotDepth.set(toBot.id, depth)
@@ -1213,24 +1261,23 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         signal
       })
       const reply = String(result.text ?? '').trim()
-      if (reply) {
-        this.durable?.updateJob(job.id, { status: 'completed', result: reply, completedAt: now() })
-        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
-        const record = this.store.addInterbot({
-          jobId: job.id,
-          fromBotId: toBot.id,
-          fromName: toBot.name,
-          toBotId: fromBot.id,
-          toName: fromBot.name,
-          text: reply,
-          reply: true,
-          parentTurnId: result.turnId ?? null
-        })
-        this.emit({ type: 'interbot.message', message: record })
-      } else {
-        this.durable?.updateJob(job.id, { status: 'completed', result: '', completedAt: now() })
-        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: 0 } })
+      const validation = await this.validateInterbotReply(reply, { expectArtifact: job.expectArtifact === true })
+      if (!validation.ok) {
+        const error = validation.error || 'job inválido'
+        this.durable?.updateJob(job.id, { status: validation.partial ? 'failed' : 'failed', result: reply, error, completedAt: now() })
+        this.recordEvent('job.failed', { jobId: job.id, turnId: result.turnId ?? job.parentTurnId, data: { error: truncate(error, 500), partial: validation.partial === true } })
+        if (reply) {
+          const record = this.store.addInterbot({ jobId: job.id, fromBotId: toBot.id, fromName: toBot.name, toBotId: fromBot.id, toName: fromBot.name, text: reply, reply: true, parentTurnId: result.turnId ?? null })
+          this.emit({ type: 'interbot.message', message: record })
+        }
+        this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
+        if (job.parentTurnId) this.activity(this.durable?.getTurn(job.parentTurnId), { phase: 'thinking', label: `Falha de ${job.toName}`, detail: error, tool: null })
+        return reply
       }
+      this.durable?.updateJob(job.id, { status: 'completed', result: reply, error: null, completedAt: now(), artifact: validation.contract ?? null })
+      this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length, contract: validation.contract ?? null } })
+      const record = this.store.addInterbot({ jobId: job.id, fromBotId: toBot.id, fromName: toBot.name, toBotId: fromBot.id, toName: fromBot.name, text: reply, reply: true, parentTurnId: result.turnId ?? null })
+      this.emit({ type: 'interbot.message', message: record })
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       if (job.parentTurnId) this.activity(this.durable?.getTurn(job.parentTurnId), { phase: 'thinking', label: `Resultado de ${job.toName} recebido`, detail: null, tool: null })
       void this.maybeContinueJob(this.getJob(job.id))
@@ -1323,6 +1370,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
     const chatKey = parentTurn.chatKey || chatKeyForBot(parentBot.id)
     const resultText = String(job.result ?? '').trim()
+    if (this.isTerminalDelivery(resultText)) {
+      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'entrega final/artefato aceito; sem continuação' })
+      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'entrega final' } })
+      return false
+    }
     const history = this.store.getMessages(chatKey, 18)
       .map((message) => `${message.author.type === 'human' ? 'Humano' : message.author.name}: ${message.text}`)
       .join('\n')

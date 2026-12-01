@@ -56,7 +56,7 @@ export function defaultBot(partial = {}) {
     autonomy: partial.autonomy === 'proactive' ? 'proactive' : 'on_call',
     autoLearn: partial.autoLearn === true,
     permissionLevel: ['read', 'write', 'root'].includes(partial.permissionLevel) ? partial.permissionLevel : 'write',
-    turnTimeoutMs: toInt(partial.turnTimeoutMs, 600000, 10000, 1800000),
+    turnTimeoutMs: toInt(partial.turnTimeoutMs, 600000, 10000, 3600000),
     limits: {
       // 0 = ilimitado; valores positivos continuam limitados.
       maxSteps: toInt(partial.limits?.maxSteps, 24, 0, 200),

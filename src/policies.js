@@ -3,7 +3,7 @@ import { now, redact, safeJson, uid } from './util.js'
 const SENSITIVE_PATH = /(^|\/)(\.ssh|\.gnupg|\.aws|\.config\/gcloud|\.dsh|\.openclaw|credentials|secrets?|\.env)(\/|$)/iu
 const SYSTEM_PATH = /^\/(etc|usr|boot|var\/lib|lib|bin|sbin|opt|root)(\/|$)/u
 const SYSTEM_COMMAND = /\b(sudo|su|doas|mkfs|fdisk|parted|dd\s+if=|shutdown|reboot|poweroff|halt|systemctl|service\s+\w+\s+(stop|disable|mask)|apt(-get)?\s+(install|remove|purge|upgrade|dist-upgrade)|dpkg\s+--(purge|remove)|useradd|userdel|usermod|passwd|visudo|chown\s+root|chmod\s+777|iptables|ufw|mount|umount|crontab)\b/iu
-const DESTRUCTIVE = /\b(rm\s+(-[a-z]*[rf][a-z]*\s+)+|find\s+.*-delete|truncate\s+-s\s*0|shred\s+)\b/iu
+const DESTRUCTIVE = /\b(?:rm\s+-[a-z]*[rf][a-z]*|find\s+.*-delete|truncate\s+-s\s*0|shred\s+)/iu
 const OUTBOUND = /\b(sendmail|mailx?|mutt|msmtp|swaks|curl\s+.*(-X\s*(POST|PUT|PATCH)|--data|--form)|wget\s+.*--post|ssh\s+|scp\s+|rsync\s+.*@|gh\s+api\s+.*-X\s*(POST|PATCH|DELETE)|gh\s+(pr|issue|release)\s+(create|comment|edit|close)|git\s+push|npm\s+publish|twurl|tweet|telegram|whatsapp)\b/iu
 const PACKAGE_COMMAND = /\b(pip3?\s+install|npm\s+(i|install)|pnpm\s+(add|install)|yarn\s+add|cargo\s+install|gem\s+install|go\s+install)\b/iu
 

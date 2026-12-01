@@ -126,13 +126,13 @@ function sanitizeBotInput(input) {
   return {
     name: asString(input?.name, 120, 'Novo bot'),
     description: asString(input?.description, 600, ''),
-    personality: asString(input?.personality, 6000, ''),
+    personality: asString(input?.personality, 24000, ''),
     model: sanitizeModel(input?.model),
     disabledTools: asStringArray(input?.disabledTools, 80, 80),
     computerUse: input?.computerUse !== false,
     canManage: input?.canManage === true,
     accessMode: input?.accessMode === 'full' ? 'full' : 'confirm',
-    turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 1800000),
+    turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 3600000),
     autonomy: input?.autonomy === 'proactive' ? 'proactive' : 'on_call',
     autoLearn: input?.autoLearn === true,
     limits: {
@@ -155,7 +155,7 @@ function publicBot(bot, runner) {
       maxSteps: Number(bot.limits?.maxSteps) === 0 ? 0 : Math.max(1, Math.min(200, Number(bot.limits?.maxSteps) || 24)),
       maxTokensHour: Number(bot.limits?.maxTokensHour) === 0 ? 0 : Math.max(1, Math.min(100000000, Number(bot.limits?.maxTokensHour) || 250000)),
       maxTokensDay: Number(bot.limits?.maxTokensDay) === 0 ? 0 : Math.max(1, Math.min(1000000000, Number(bot.limits?.maxTokensDay) || 1000000)),
-      turnTimeoutMs: Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || 600000))
+      turnTimeoutMs: Math.max(10000, Math.min(3600000, Number(bot.turnTimeoutMs) || 600000))
     },
     memoryCount: 0
   }
@@ -450,6 +450,8 @@ export class BotsApi {
       models,
       toolNames: TOOL_NAMES,
       runtime: {
+        interbotDepth: Number(this.config.interbotDepth) || 8,
+        turnSoftCap: Number(this.config.turnSoftCap) || 12,
         turns: (this.durable?.listTurns({ limit: 50 }) ?? []).map((turn) => ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })),
         jobs: this.durable?.listJobs({ limit: 50 }) ?? [],
         approvals: this.durable?.listApprovals({ limit: 50 }) ?? []
@@ -783,17 +785,6 @@ export class BotsApi {
       attachments
     }))
     this.broadcast({ type: 'message', message: human })
-    if (this.isStatusQuery(text) && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
-      const report = this.store.addMessage(defaultMessage({
-        chatKey,
-        botId: bot.id,
-        author: { type: 'bot', id: bot.id, name: bot.name },
-        text: this.buildStatusReport(bot),
-        meta: { statusReport: true }
-      }))
-      this.broadcast({ type: 'message', message: report })
-      return sendJson(res, 200, { ok: true, message: human, status: report })
-    }
     const execution = this.runner.getExecution(bot.id)
     if (execution) {
       void this.runner.converseWhileBusy(bot, { text, chatKey }).catch(() => {})

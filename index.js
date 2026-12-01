@@ -36,6 +36,7 @@ function defaults(config = {}) {
     browserCommand: config.browserCommand ?? process.env.DSH_BOTS_BROWSER ?? localChrome,
     turnTimeoutMs: Number(config.turnTimeoutMs) || 600000,
     turnSoftCap: Number(config.turnSoftCap) || 12,
+    interbotDepth: Number(config.interbotDepth) || 8,
     approvalTimeoutMs: Number(config.approvalTimeoutMs) || 300000,
     interbotTimeoutMs: Number(config.interbotTimeoutMs) || 600000,
     toolTimeoutMs: Number(config.toolTimeoutMs) || 120000,

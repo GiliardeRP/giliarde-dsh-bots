@@ -10,6 +10,7 @@
         geometry: 1920x1080
         turnTimeoutMs: 600000
         turnSoftCap: 12
+        interbotDepth: 8
         toolTimeoutMs: 120000
         approvalTimeoutMs: 300000
         interbotTimeoutMs: 600000

@@ -458,7 +458,8 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     parameters: obj({
       to: { type: 'string', description: 'Bot name or id.' },
       text: { type: 'string' },
-      wait: { type: 'boolean' }
+      wait: { type: 'boolean' },
+      expectArtifact: { type: 'boolean' }
     }, ['to', 'text']),
     output: textOutput(),
     async execute(args, exec) {
@@ -469,6 +470,7 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
       if (!text.trim()) throw new Error('mensagem vazia')
       const reply = await runner.sendInterbot(bot, target, text, {
         wait: args.wait === true,
+        expectArtifact: args.expectArtifact === true,
         signal: exec.signal,
         parentTurnId: exec.turnId ?? null
       })
