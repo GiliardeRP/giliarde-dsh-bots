@@ -885,7 +885,6 @@ Agora responda ao humano como ${bot.name}. Confirme que falou com ${answers.map(
       return
     }
     this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
-    let ackTimer = null
     try {
       const history = this.store.getMessages(chatKey, 24)
         .map((message) => `${message.author.type === 'human' ? 'Humano' : bot.name}: ${message.text}${message.attachments?.length ? ` [anexos: ${message.attachments.map((item) => item.name).join(', ')}]` : ''}`)
@@ -903,15 +902,6 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
         meta: { source: 'direct' }
       })
       const resultPromise = this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct', turnId: executionTurn?.id ?? null })
-      if (executionTurn?.id) {
-        ackTimer = setTimeout(() => {
-          const active = this.runner.getExecution(bot.id)
-          if (active?.executionId === executionTurn.id) {
-            void this.runner.acknowledgeExecution(bot, { text, chatKey, turnId: executionTurn.id }).catch(() => {})
-          }
-        }, 1200)
-        ackTimer.unref?.()
-      }
       const result = await resultPromise
       if (result?.stopped) {
         const message = this.store.addMessage(defaultMessage({
@@ -946,7 +936,6 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
       }))
       this.broadcast({ type: 'message', message })
     } finally {
-      if (ackTimer) clearTimeout(ackTimer)
       this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
     }
   }

@@ -961,19 +961,6 @@ export class BotRunner {
     return this.executionSnapshot(botId)
   }
 
-  async acknowledgeExecution(bot, { text, chatKey, turnId }) {
-    const message = this.store.addMessage(defaultMessage({
-      chatKey,
-      botId: bot.id,
-      author: { type: 'bot', id: bot.id, name: bot.name },
-      text: /\b(vídeo|video|mp4|render|narração|narrar)\b/iu.test(String(text ?? ''))
-        ? 'Fechado. Já tô cuidando disso — te mando o vídeo aqui quando ficar pronto.'
-        : 'Beleza, já comecei. Vou tocando aqui e te aviso quando tiver algo.',
-      meta: { ack: true, executionId: turnId, kind: 'execution-ack' }
-    }))
-    this.emit({ type: 'message', message })
-    return message
-  }
 
   async converseWhileBusy(bot, { text, chatKey }) {
     const previous = this.chatChains.get(bot.id) ?? Promise.resolve()
