@@ -312,6 +312,14 @@ window.__ModuleLoader__.load({
 .bots-tracelegend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:middle;background:#6d8cff}
 .bots-tracelegend i.tool{background:#2dd4bf}.bots-tracelegend i.error{background:#ef4444}
 .bots-modal{background:linear-gradient(180deg,#101725,#0b1018);border:1px solid var(--b-line);box-shadow:0 30px 90px rgba(0,0,0,.55)}
+.bots-runtime{padding:16px}
+.bots-runtimegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bots-runtimecol{background:rgba(255,255,255,.025);border:1px solid var(--b-line2);border-radius:12px;padding:10px;min-width:0}
+.bots-runtimecol h3{margin:0 0 8px;font-size:12px;color:#dbe7f5}
+.bots-runtimeitem{border-top:1px solid var(--b-line2);padding:7px 0;min-width:0}.bots-runtimeitem:first-of-type{border-top:0}
+.bots-runtimetop{display:flex;align-items:center;gap:6px;min-width:0}.bots-runtimetop b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bots-runtimetop .bots-hint{margin-left:auto;font-size:9px}
+.bots-runtimeitem .bots-mono{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:900px){.bots-runtimegrid{grid-template-columns:1fr}}
 .bots-library{padding:16px}
 .bots-libhead{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:10px}
 .bots-libhead h3{margin:0 0 2px;font-size:15px;color:#edf5ff}
@@ -683,6 +691,7 @@ window.__ModuleLoader__.load({
         audit: [],
         actions: [],
         settings: {},
+        runtime: { turns: [], jobs: [], approvals: [] },
         models: [],
         toolNames: [],
         typing: {},
@@ -745,6 +754,7 @@ window.__ModuleLoader__.load({
             audit: json.audit,
             actions: json.actions,
             settings: json.settings,
+            runtime: json.runtime ?? { turns: [], jobs: [], approvals: [] },
             models: json.models,
             toolNames: json.toolNames
           })
@@ -772,6 +782,18 @@ window.__ModuleLoader__.load({
             const statuses = { ...state.statuses, [event.status.botId]: event.status }
             const bots = state.bots.map((bot) => bot.id === event.status.botId ? { ...bot, status: event.status, lastActivityAt: event.status.lastActivityAt ?? bot.lastActivityAt } : bot)
             set({ statuses, bots })
+            break
+          }
+          case 'turn.updated': {
+            const current = state.runtime ?? { turns: [], jobs: [], approvals: [] }
+            const turns = [...current.turns.filter((turn) => turn.id !== event.turn.id), event.turn].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, 100)
+            set({ runtime: { ...current, turns } })
+            break
+          }
+          case 'interbot.job': {
+            const current = state.runtime ?? { turns: [], jobs: [], approvals: [] }
+            const jobs = [...current.jobs.filter((job) => job.id !== event.job.id), event.job].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, 100)
+            set({ runtime: { ...current, jobs } })
             break
           }
           case 'bot.cost': {
@@ -1691,7 +1713,7 @@ window.__ModuleLoader__.load({
       const [form, setForm] = useState({
         name: '', description: '', personality: 'Você é um bot autônomo, direto, curioso e prestativo. Fale em português do Brasil.',
         provider: 'deepseek-official', model: 'deepseek-flash', computerUse: true, autonomy: 'on_call',
-        maxSteps: 16, maxTokensHour: 250000, maxTokensDay: 1000000
+        maxSteps: 24, maxTokensHour: 250000, maxTokensDay: 1000000
       })
       const [avatar, setAvatar] = useState(null)
       const [busy, setBusy] = useState(false)
@@ -2092,6 +2114,46 @@ window.__ModuleLoader__.load({
             )
           )
         }))
+      )
+    }
+
+    function RuntimePage({ store }) {
+      const state = useStore(store)
+      const [data, setData] = useState(state.runtime ?? { turns: [], jobs: [], approvals: [] })
+      const [busy, setBusy] = useState(false)
+      async function refresh() {
+        setBusy(true)
+        try {
+          const response = await fetch('/bots-api/runtime', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+          const json = await response.json()
+          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [] })
+        } finally { setBusy(false) }
+      }
+      useEffect(() => { void refresh() }, [])
+      const botName = (id) => state.bots.find((bot) => bot.id === id)?.name ?? id ?? '—'
+      return h('div', { className: 'bots-scroll bots-runtime' },
+        h('div', { className: 'bots-lock' },
+          h(IconTrace, { size: 18 }), h('strong', null, 'Runtime durável'),
+          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações`),
+          h('div', { className: 'bots-spacer' }),
+          h('button', { className: 'bots-btn sm', onClick: refresh, disabled: busy }, busy ? 'Atualizando…' : 'Atualizar')
+        ),
+        h('div', { className: 'bots-runtimegrid' },
+          h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Turnos'), data.turns.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum turno durável ainda.') : data.turns.map((turn) => h('div', { key: turn.id, className: 'bots-runtimeitem' },
+            h('div', { className: 'bots-runtimetop' }, h('b', null, botName(turn.botId)), h('span', { className: cx('bots-chip', turn.status === 'completed' ? 'ok' : turn.status === 'failed' ? 'err' : 'warn') }, turn.status), h('span', { className: 'bots-hint' }, clock(turn.createdAt))),
+            h('div', { className: 'bots-hint bots-mono' }, `${turn.id}${turn.parentTurnId ? ` · parent ${turn.parentTurnId}` : ''}`),
+            h('div', { className: 'bots-hint' }, `passo ${turn.step ?? 0}${turn.checkpoint ? ` · checkpoint ${turn.checkpoint.phase}` : ''}${turn.error ? ` · ${turn.error}` : ''}`)
+          ))),
+          h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Jobs interbot'), data.jobs.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum job ainda.') : data.jobs.map((job) => h('div', { key: job.id, className: 'bots-runtimeitem' },
+            h('div', { className: 'bots-runtimetop' }, h('b', null, `${job.fromName} → ${job.toName}`), h('span', { className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn') }, job.status)),
+            h('div', { className: 'bots-hint bots-mono' }, job.id),
+            h('div', { className: 'bots-hint' }, job.result ? String(job.result).slice(0, 180) : job.error ?? '')
+          ))),
+          h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Aprovações'), data.approvals.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhuma aprovação registrada.') : data.approvals.map((approval) => h('div', { key: approval.id, className: 'bots-runtimeitem' },
+            h('div', { className: 'bots-runtimetop' }, h('b', null, approval.tool), h('span', { className: cx('bots-chip', approval.status === 'approved' ? 'ok' : approval.status === 'denied' || approval.status === 'expired' ? 'err' : 'warn') }, approval.status)),
+            h('div', { className: 'bots-hint' }, `${botName(approval.botId)}${approval.turnId ? ` · ${approval.turnId}` : ''}${approval.result ? ` · ${approval.result}` : ''}`)
+          )))
+        )
       )
     }
 
@@ -2725,7 +2787,7 @@ window.__ModuleLoader__.load({
         ),
         state.kill ? h('div', { className: 'bots-killbar', style: { margin: '8px 16px 0' } }, h('strong', null, 'KILL SWITCH ATIVO'), h('span', null, 'todos os bots, grupos e o desktop estão parados.')) : null,
         h('div', { className: 'bots-tabs' },
-          [['bots', 'Bots', IconBot], ['groups', 'Grupos', IconGroup], ['network', 'Rede', IconNetwork], ['desktop', 'Desktop', IconScreen], ['audit', 'Auditoria', IconAudit]].map(([key, label, icon]) => h('button', { key, className: cx('bots-tab', tab === key && 'active'), onClick: () => setTab(key) }, h(icon, { size: 14 }), label))
+          [['bots', 'Bots', IconBot], ['groups', 'Grupos', IconGroup], ['network', 'Rede', IconNetwork], ['desktop', 'Desktop', IconScreen], ['audit', 'Auditoria', IconAudit], ['runtime', 'Runtime', IconTrace]].map(([key, label, icon]) => h('button', { key, className: cx('bots-tab', tab === key && 'active'), onClick: () => setTab(key) }, h(icon, { size: 14 }), label))
         ),
         state.error ? h('div', { className: 'bots-errorbox' }, state.error) : null,
         tab === 'bots' ? h('div', { className: 'bots-body' },
@@ -2740,6 +2802,7 @@ window.__ModuleLoader__.load({
         ) : tab === 'groups' ? h(GroupsPage, { store, onOpenArtifact: setArtifact })
           : tab === 'network' ? h(NetworkPage, { store })
             : tab === 'desktop' ? h(DesktopPage, { store, onOpenArtifact: setArtifact })
+              : tab === 'runtime' ? h(RuntimePage, { store })
               : h(AuditPage, { store, onOpenArtifact: setArtifact }),
         newBot ? h(NewBotModal, { store, onClose: () => setNewBot(false) }) : null,
         importBot ? h(ImportBotModal, { store, onClose: () => setImportBot(false) }) : null,

@@ -300,7 +300,7 @@ Agora responda como ${bot.name}. Regras:
         text: truncate(redact(text), 8000),
         mentions: mentionNames(text),
         attachments: result.artifact ? [{ kind: 'screenshot', artifact: result.artifact, url: `/bots-api/artifacts/${result.artifact}` }] : [],
-        meta: { usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
+        meta: { turnId: result.turnId, usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
       }))
       this.emit({ type: 'message', message })
       return { text, usage: result.usage, message }
@@ -375,7 +375,7 @@ Agora responda como ${bot.name}. Regras:
   dispose() {
     for (const group of this.store.listGroups()) {
       const state = this.states.get(group.id)
-      if (state?.activeBotId) this.runner.cancelTurn(state.activeBotId)
+      if (state?.activeBotId) this.runner.cancelTurn(state.activeBotId, 'plugin de bots descarregado')
     }
     this.states.clear()
   }

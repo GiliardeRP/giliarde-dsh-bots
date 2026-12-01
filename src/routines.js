@@ -104,7 +104,7 @@ export class RoutineRunner {
         author: { type: 'bot', id: bot.id, name: bot.name },
         text: result.text || 'Rotina executada.',
         attachments: result.artifact ? [{ kind: 'screenshot', artifact: result.artifact, url: `/bots-api/artifacts/${result.artifact}` }] : [],
-        meta: { routineId: routine.id, usage: result.usage, trace: result.trace }
+        meta: { turnId: result.turnId, routineId: routine.id, usage: result.usage, trace: result.trace }
       }))
       this.bus.broadcast({ type: 'message', message })
       this.bus.broadcast({ type: 'routine.updated', routine })

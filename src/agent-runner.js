@@ -31,16 +31,25 @@ function contentText(blocks) {
 }
 
 export class BotRunner {
-  constructor({ ctx, store, desktop, bus, config, confirmations, logger }) {
+  constructor({ ctx, store, desktop, bus, config, confirmations, durable, logger }) {
     this.ctx = ctx
     this.store = store
     this.desktop = desktop
     this.bus = bus
     this.config = config
     this.confirmations = confirmations
+    this.durable = durable
     this.logger = logger
     this.statuses = new Map()
     this.chains = new Map()
+    this.queues = new Map()
+    this.draining = new Set()
+    this.activeRuns = new Map()
+    this.turnPromises = new Set()
+    this.cancelRequests = new Map()
+    this.jobPromises = new Map()
+    this.jobControllers = new Map()
+    this.jobSignals = new Map()
     this.leases = new Map()
     this.artifacts = new Map()
     this.controllers = new Map()
@@ -147,8 +156,8 @@ export class BotRunner {
 
   buildTools(bot, { disableInterbot = false } = {}) {
     const workspace = this.store.sharedWorkspace()
-    const builtins = createBuiltinTools({ ctx: this.ctx, bot, workspace, runner: this, store: this.store })
-      .filter((tool) => !disableInterbot || !['send_bot_message', 'create_bot', 'list_bots'].includes(tool.name))
+    const builtins = createBuiltinTools({ ctx: this.ctx, bot, workspace, runner: this, store: this.store, config: this.config })
+      .filter((tool) => !disableInterbot || !['send_bot_message', 'get_bot_job', 'wait_bot_job', 'create_bot', 'list_bots'].includes(tool.name))
     const all = [
       ...builtins,
       ...(bot.computerUse ? createComputerTools({ ctx: this.ctx, bot, runner: this, desktop: this.desktop, store: this.store }) : [])
@@ -217,18 +226,18 @@ export class BotRunner {
     return null
   }
 
-  async executeTool(bot, tool, args, signal, kind, groupId) {
+  async executeTool(bot, tool, args, signal, kind, groupId, turnId = null) {
     const blocked = this.permissionDenied(bot, tool.name, args)
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
     if (risk && bot.permissionLevel !== 'root') {
-      const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal })
+      const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId })
       if (!approved) return { content: [{ type: 'text', text: `Ação "${tool.name}" exige confirmação do humano e foi negada.` }], isError: true }
     }
     let value
     let isError = false
     try {
-      value = await tool.execute(args, { signal })
+      value = await tool.execute(args, { signal, turnId })
     } catch (error) {
       isError = true
       value = { text: `Erro em ${tool.name}: ${error instanceof Error ? error.message : String(error)}` }
@@ -244,6 +253,7 @@ export class BotRunner {
       kind: 'tool',
       botId: bot.id,
       groupId,
+      turnId,
       tool: tool.name,
       args: redact(args),
       risk,
@@ -254,44 +264,211 @@ export class BotRunner {
     return { content, isError, value }
   }
 
-  async runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false } = {}) {
-    const previous = this.chains.get(bot.id) ?? Promise.resolve()
-    const task = previous.then(() => this.runTurnInternal(bot, { prompt, groupId, chatKey, kind, disableInterbot }))
-    this.chains.set(bot.id, task.then(() => {}, () => {}))
-    return task
+  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, signal = null } = {}) {
+    const existing = turnId ? this.durable?.getTurn(turnId) : null
+    const run = existing ?? this.durable?.createTurn({
+      botId: bot.id,
+      parentTurnId,
+      jobId,
+      groupId,
+      kind,
+      chatKey,
+      prompt,
+      meta: { disableInterbot }
+    }) ?? {
+      id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      botId: bot.id, prompt, status: 'queued', checkpoint: null
+    }
+    if (!existing) void this.durable?.flush()
+    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId }
+    const promise = new Promise((resolve, reject) => {
+      const item = { bot, run, options, resolve, reject }
+      const queue = this.queues.get(bot.id) ?? []
+      queue.push(item)
+      this.queues.set(bot.id, queue)
+      this.drainQueue(bot.id)
+    })
+    this.turnPromises.add(promise)
+    void promise.finally(() => this.turnPromises.delete(promise)).catch(() => {})
+    return promise
   }
 
-  async runTurnInternal(bot, { prompt, groupId, kind, disableInterbot = false }) {
+  async drainQueue(botId) {
+    if (this.draining.has(botId)) return
+    this.draining.add(botId)
+    try {
+      while (true) {
+        const queue = this.queues.get(botId) ?? []
+        if (queue.length === 0) break
+        const item = queue.shift()
+        if (!item) continue
+        const { bot, run, options, resolve, reject } = item
+        const durableRun = this.durable?.getTurn(run.id)
+        if (!durableRun) {
+          reject(new Error('execução não encontrada no journal'))
+          continue
+        }
+        if (durableRun.status === 'cancelled') {
+          reject(Object.assign(new Error(durableRun.cancelReason || 'cancelado'), { code: 'CANCELLED' }))
+          continue
+        }
+        this.activeRuns.set(botId, { ...item, run: durableRun })
+        try {
+          const result = await this.runTurnInternal(bot, options, durableRun)
+          resolve(result)
+        } catch (error) {
+          const current = this.durable?.getTurn(durableRun.id)
+          if (current && ['queued', 'running'].includes(current.status)) {
+            const message = error instanceof Error ? error.message : String(error)
+            this.durable.updateTurn(durableRun.id, { status: 'failed', error: message, endedAt: now() })
+          }
+          reject(error)
+        } finally {
+          this.activeRuns.delete(botId)
+        }
+      }
+    } finally {
+      this.draining.delete(botId)
+      if ((this.queues.get(botId) ?? []).length > 0) queueMicrotask(() => this.drainQueue(botId))
+    }
+  }
+
+  async recover() {
+    if (!this.durable) return 0
+    const turns = this.durable.recoverableTurns()
+    let count = 0
+    for (const turn of turns) {
+      const bot = this.store.getBot(turn.botId)
+      if (!bot) {
+        this.durable.updateTurn(turn.id, { status: 'failed', error: 'bot removido; execução órfã', endedAt: now() })
+        continue
+      }
+      if (turn.status === 'interrupted' && turn.checkpoint?.phase && turn.checkpoint.phase !== 'between_steps') {
+        this.durable.updateTurn(turn.id, { status: 'interrupted', error: 'checkpoint inseguro; requer revisão', endedAt: now() })
+        continue
+      }
+      this.durable.updateTurn(turn.id, { status: 'queued', error: null, cancelReason: null, deadlineAt: null })
+      this.runTurn(bot, {
+        prompt: turn.prompt,
+        groupId: turn.groupId,
+        chatKey: turn.chatKey,
+        kind: turn.kind,
+        turnId: turn.id,
+        parentTurnId: turn.parentTurnId,
+        jobId: turn.jobId,
+        signal: null
+      }).catch((error) => this.logger?.warn?.(`bots: falha ao recuperar ${turn.id}: ${String(error)}`))
+      count += 1
+    }
+    return count
+  }
+
+  getJob(jobId) {
+    const job = this.durable?.getJob(jobId)
+    if (!job) return null
+    return { ...job, active: this.jobControllers.has(jobId) }
+  }
+
+  async waitJob(jobId, { timeoutMs = 300000, signal = null } = {}) {
+    const job = this.getJob(jobId)
+    if (!job) throw new Error(`job não encontrado: ${jobId}`)
+    if (['completed', 'failed', 'cancelled', 'interrupted'].includes(job.status)) return job
+    const promise = this.jobPromises.get(jobId)
+    if (!promise) return this.getJob(jobId)
+    if (signal?.aborted) throw signal.reason ?? new Error('cancelado')
+    let timer
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout aguardando job')), Math.max(1000, Number(timeoutMs) || 300000))
+          timer.unref?.()
+          if (signal) {
+            const abort = () => reject(signal.reason ?? new Error('cancelado'))
+            if (signal.aborted) abort()
+            else signal.addEventListener('abort', abort, { once: true })
+          }
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  cancelJob(jobId, reason = 'cancelado') {
+    const job = this.durable?.getJob(jobId)
+    if (!job) return false
+    if (['completed', 'failed', 'cancelled'].includes(job.status)) return false
+    if (job.turnId) this.durable.updateTurn(job.turnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
+    this.durable.updateJob(jobId, { status: 'cancelled', error: reason, completedAt: now() })
+    const controller = this.jobControllers.get(jobId)
+    try { controller?.abort(new Error(reason)) } catch {}
+    this.jobControllers.delete(jobId)
+    this.jobPromises.delete(jobId)
+    this.emit({ type: 'interbot.job', job: this.getJob(jobId) })
+    return true
+  }
+
+  async runTurnInternal(bot, { prompt, groupId, kind, disableInterbot = false, signal = null, parentTurnId = null, jobId = null }, run = null) {
     if (this.disposed) throw new Error('plugin de bots descarregado')
     if (this.killSwitch) throw new Error('kill switch ativo')
     if (bot.paused) throw new Error('bot pausado')
     this.checkBudget(bot)
     await this.store.ensureSharedWorkspace()
+    const turn = run ?? this.durable?.getTurn(run?.id)
+    if (!turn) throw new Error('execução sem journal')
+    const checkpoint = turn.checkpoint ?? null
+    const timeoutMs = Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
+    const deadlineAt = Number(turn.deadlineAt) || (now() + timeoutMs)
     const controller = new AbortController()
     this.controllers.set(bot.id, controller)
     this.stoppedTurns.delete(bot.id)
     this.turnStartedAt.set(bot.id, now())
-    const timeoutMs = Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
-    const timer = setTimeout(() => controller.abort(new Error(`tempo máximo de turno excedido (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs)
+    this.durable?.updateTurn(turn.id, { status: 'running', startedAt: turn.startedAt ?? now(), deadlineAt })
+    this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
+    if (turn.jobId) this.durable?.updateJob(turn.jobId, { status: 'running', startedAt: now(), turnId: turn.id })
+    const abortByParent = () => { try { controller.abort(signal.reason ?? new Error('cancelado pelo pai')) } catch {} }
+    if (signal) {
+      if (signal.aborted) abortByParent()
+      else signal.addEventListener('abort', abortByParent, { once: true })
+    }
+    const timer = setTimeout(() => controller.abort(new Error(`tempo máximo de turno excedido (${Math.round(timeoutMs / 1000)}s)`)), Math.max(1000, deadlineAt - now()))
     timer.unref?.()
     this.artifacts.delete(bot.id)
-    this.setStatus(bot.id, 'thinking', { task: 'entendendo o pedido' })
-    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-    let steps = 0
+    this.setStatus(bot.id, 'thinking', { task: checkpoint ? 'retomando execução' : 'entendendo o pedido' })
+    const usage = checkpoint?.usage ? { ...checkpoint.usage } : { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    let steps = Number(checkpoint?.step) || 0
     let finalText = ''
-    let lastText = ''
-    const traceStartedAt = now()
-    const traceSteps = []
-    let traceLlmCalls = 0
-    let traceToolCalls = 0
-    let traceErrors = 0
-    let lastCallUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    let lastText = checkpoint?.lastText ?? ''
+    const traceStartedAt = checkpoint?.trace?.startedAt ?? now()
+    const traceSteps = Array.isArray(checkpoint?.trace?.steps) ? checkpoint.trace.steps.slice() : []
+    let traceLlmCalls = Number(checkpoint?.trace?.llmCalls) || 0
+    let traceToolCalls = Number(checkpoint?.trace?.toolCalls) || 0
+    let traceErrors = Number(checkpoint?.trace?.errors) || 0
+    let lastCallUsage = checkpoint?.trace?.contextTokens ? { inputTokens: 0, outputTokens: 0, totalTokens: checkpoint.trace.contextTokens } : { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    const maxSteps = Math.max(1, Math.min(200, Number(bot.limits.maxSteps) || 24))
+    let messages = []
+    const saveCheckpoint = (phase = 'between_steps', pendingTool = null) => {
+      this.durable?.checkpointTurn(turn.id, {
+        messages,
+        step: steps,
+        usage: { ...usage },
+        lastText,
+        phase,
+        pendingTool,
+        trace: { startedAt: traceStartedAt, llmCalls: traceLlmCalls, toolCalls: traceToolCalls, errors: traceErrors, steps: traceSteps, contextTokens: lastCallUsage.totalTokens ?? 0 }
+      })
+      this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
+      void this.durable?.flush()
+    }
     try {
       const tools = this.buildTools(bot, { disableInterbot })
       const toolList = [...tools.values()]
       const system = this.systemPrompt(bot, kind, groupId)
-      const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
-      const maxSteps = Math.max(1, Math.min(80, bot.limits.maxSteps || 24))
+      messages = Array.isArray(checkpoint?.messages) && checkpoint.messages.length > 0
+        ? checkpoint.messages
+        : [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
+      if (checkpoint) this.setStatus(bot.id, 'thinking', { task: 'retomando execução' })
       let finished = false
       while (steps < maxSteps) {
         if (controller.signal.aborted) throw controller.signal.reason ?? new Error('turno cancelado')
@@ -365,7 +542,7 @@ export class BotRunner {
             continue
           }
           const toolStart = now()
-          const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId)
+          const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id)
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1
           traceSteps.push({ type: 'tool', label: call.name, detail: truncate(JSON.stringify(args), 120), startOffsetMs: toolStart - traceStartedAt, durationMs: Math.max(1, now() - toolStart), status: outcome.isError ? 'error' : 'ok' })
@@ -377,6 +554,7 @@ export class BotRunner {
             content: outcome.content
           })
         }
+        saveCheckpoint('between_steps')
         this.setStatus(bot.id, 'thinking', { task: 'processando resultado' })
         if (steps >= maxSteps) {
           try {
@@ -412,6 +590,7 @@ export class BotRunner {
         artifact: this.takeComputerArtifact(bot.id),
         error: null,
         trace: {
+          turnId: turn.id,
           startedAt: traceStartedAt,
           durationMs: Math.max(1, now() - traceStartedAt),
           usage: { ...usage },
@@ -422,6 +601,19 @@ export class BotRunner {
           steps: traceSteps
         }
       }
+      saveCheckpoint('between_steps')
+      completed.turnId = turn.id
+      this.durable?.updateTurn(turn.id, {
+        status: 'completed',
+        endedAt: now(),
+        result: truncate(completed.text, 12000),
+        usage: { ...usage },
+        trace: completed.trace,
+        step: steps
+      })
+      this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
+      void this.durable?.flush()
+      if (turn.jobId) this.durable?.updateJob(turn.jobId, { status: 'completed', result: truncate(completed.text, 12000), completedAt: now() })
       bot.lastActivityAt = now()
       bot.currentTask = completed.text ? truncate(completed.text, 160) : ''
       this.store.upsertBot(bot)
@@ -430,8 +622,27 @@ export class BotRunner {
       return completed
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      const unload = this.disposed || /plugin de bots descarregado|descarregado/iu.test(`${message} ${turn.cancelReason ?? ''}`)
+      const parentAbort = signal?.aborted ? String(signal.reason ?? 'cancelado pelo pai') : ''
+      const cancelled = !unload && (Boolean(turn.cancelReason) || this.stoppedTurns.has(bot.id) || this.killSwitch || /cancel|abort|kill/iu.test(parentAbort))
+      const interrupted = unload
       bot.lastActivityAt = now()
       this.store.upsertBot(bot)
+      try { saveCheckpoint('between_steps') } catch {}
+      this.durable?.updateTurn(turn.id, {
+        status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
+        error: message,
+        cancelReason: cancelled ? (turn.cancelReason || 'cancelado') : null,
+        endedAt: now(),
+        step: steps
+      })
+      this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
+      void this.durable?.flush()
+      if (turn.jobId) this.durable?.updateJob(turn.jobId, {
+        status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
+        error: message,
+        completedAt: now()
+      })
       if (this.stoppedTurns.delete(bot.id)) {
         this.setStatus(bot.id, 'idle', { error: null, task: 'resposta interrompida', lastActivityAt: bot.lastActivityAt })
         this.store.addAudit({ kind: 'stop', botId: bot.id, groupId, tool: 'turn', args: { kind }, risk: null, result: 'resposta interrompida pelo humano' })
@@ -444,6 +655,7 @@ export class BotRunner {
           error: null,
           stopped: true,
           trace: {
+            turnId: turn.id,
             startedAt: traceStartedAt,
             durationMs: Math.max(1, now() - traceStartedAt),
             usage: { ...usage },
@@ -457,11 +669,12 @@ export class BotRunner {
       }
       if (bot.paused || this.killSwitch) this.setStatus(bot.id, 'paused', { error: null, task: 'pausado', lastActivityAt: bot.lastActivityAt })
       else this.setStatus(bot.id, 'error', { error: message, task: '', lastActivityAt: bot.lastActivityAt })
-      this.store.addAudit({ kind: 'turn-error', botId: bot.id, groupId, tool: 'model', args: { kind }, risk: null, result: message })
+      this.store.addAudit({ kind: 'turn-error', botId: bot.id, groupId, turnId: turn.id, tool: 'model', args: { kind }, risk: null, result: message })
       this.emit({ type: 'audit.updated' })
       throw error
     } finally {
       clearTimeout(timer)
+      if (signal) signal.removeEventListener?.('abort', abortByParent)
       this.controllers.delete(bot.id)
       this.turnStartedAt.delete(bot.id)
       await this.releaseComputer(bot.id, 'fim do turno')
@@ -495,45 +708,98 @@ export class BotRunner {
     return bot
   }
 
-  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null } = {}) {
+  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
     const depth = this.interbotDepth.get(fromBot.id) ?? 0
     if (depth >= 3) throw new Error('limite de encadeamento entre bots atingido')
+    const job = this.durable?.createJob({
+      fromBotId: fromBot.id,
+      fromName: fromBot.name,
+      toBotId: toBot.id,
+      toName: toBot.name,
+      text,
+      wait,
+      parentTurnId
+    }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     const message = this.store.addInterbot({
+      jobId: job.id,
       fromBotId: fromBot.id,
       fromName: fromBot.name,
       toBotId: toBot.id,
       toName: toBot.name,
       text: String(text ?? '').slice(0, 8000),
-      wait: Boolean(wait)
+      wait: Boolean(wait),
+      parentTurnId
     })
     this.emit({ type: 'interbot.message', message })
-    if (wait) return this.runInterbotTurn(fromBot, toBot, text, signal)
-    void this.runInterbotTurn(fromBot, toBot, text, signal).catch(() => {})
-    return null
+    const controller = new AbortController()
+    this.jobControllers.set(job.id, controller)
+    const abort = () => { try { controller.abort(signal.reason ?? new Error('cancelado pelo pai')) } catch {} }
+    if (signal) {
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+    }
+    const promise = this.runInterbotJob(job, fromBot, toBot, text, controller.signal)
+      .then(() => this.getJob(job.id))
+      .finally(() => {
+        // O listener precisa sair para não manter o turno pai vivo.
+        signal?.removeEventListener?.('abort', abort)
+      })
+    void promise.catch(() => {})
+    this.jobPromises.set(job.id, promise)
+    if (wait) {
+      const result = await this.waitJob(job.id, { timeoutMs: Number(this.config.interbotTimeoutMs) || 600000, signal })
+      if (result.status !== 'completed') throw new Error(result.error || `job ${job.id} terminou como ${result.status}`)
+      return result.result ?? ''
+    }
+    return { jobId: job.id, status: 'queued' }
   }
 
-  async runInterbotTurn(fromBot, toBot, text, signal) {
+  async runInterbotJob(job, fromBot, toBot, text, signal) {
     const depth = (this.interbotDepth.get(toBot.id) ?? 0) + 1
     this.interbotDepth.set(toBot.id, depth)
+    this.durable?.updateJob(job.id, { status: 'running', startedAt: now() })
     try {
       const prompt = `[MENSAGEM DIRETA DE BOT — fora de grupo]\nDe: ${fromBot.name} (bot)\nPara: ${toBot.name}\n\n${text}\n\nResponda à mensagem acima de forma curta. Se precisar de um dado que só ${fromBot.name} tem, peça de volta com send_bot_message.`
-      const result = await this.runTurn(toBot, { prompt, kind: 'interbot' })
+      const result = await this.runTurn(toBot, {
+        prompt,
+        kind: 'interbot',
+        parentTurnId: job.parentTurnId,
+        jobId: job.id,
+        signal
+      })
       const reply = String(result.text ?? '').trim()
       if (reply) {
+        this.durable?.updateJob(job.id, { status: 'completed', result: reply, completedAt: now() })
         const record = this.store.addInterbot({
+          jobId: job.id,
           fromBotId: toBot.id,
           fromName: toBot.name,
           toBotId: fromBot.id,
           toName: fromBot.name,
           text: reply,
-          reply: true
+          reply: true,
+          parentTurnId: result.turnId ?? null
         })
         this.emit({ type: 'interbot.message', message: record })
+      } else {
+        this.durable?.updateJob(job.id, { status: 'completed', result: '', completedAt: now() })
       }
+      this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       return reply
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const cancelled = /cancel|abort|kill switch/iu.test(message) || signal.aborted
+      this.durable?.updateJob(job.id, {
+        status: cancelled ? 'cancelled' : 'failed',
+        error: message,
+        completedAt: now()
+      })
+      this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
+      throw error
     } finally {
+      this.jobControllers.delete(job.id)
       const current = this.interbotDepth.get(toBot.id) ?? 1
       if (current <= 1) this.interbotDepth.delete(toBot.id)
       else this.interbotDepth.set(toBot.id, current - 1)
@@ -572,21 +838,33 @@ export class BotRunner {
     this.emit({ type: 'desktop.released', botId, reason })
   }
 
-  cancelTurn(botId) {
+  cancelTurn(botId, reason = 'cancelado pelo humano') {
+    let active = false
     const controller = this.controllers.get(botId)
-    if (!controller) return false
-    try { controller.abort(new Error('cancelado pelo humano')) } catch {}
-    return true
+    if (controller) {
+      active = true
+      try { controller.abort(new Error(reason)) } catch {}
+    }
+    const activeItem = this.activeRuns.get(botId)
+    if (activeItem?.run) {
+      activeItem.run.cancelReason = reason
+      this.durable?.updateTurn(activeItem.run.id, { cancelReason: reason })
+    }
+    const queue = this.queues.get(botId) ?? []
+    for (const item of queue.splice(0)) {
+      if (item.run) {
+        this.durable?.updateTurn(item.run.id, { status: 'cancelled', cancelReason: reason, endedAt: now() })
+      }
+      try { item.reject(Object.assign(new Error(reason), { code: 'CANCELLED' })) } catch {}
+    }
+    this.queues.set(botId, [])
+    return active
   }
 
   stopTurn(botId) {
     const bot = this.store.getBot(botId)
     if (!bot) return false
-    const active = this.controllers.has(botId)
-    if (active) {
-      this.stoppedTurns.add(botId)
-      this.cancelTurn(botId)
-    }
+    const active = this.cancelTurn(botId, 'resposta interrompida pelo humano')
     this.releaseComputer(botId, 'resposta interrompida')
     const current = this.statuses.get(botId)
     if (!bot.paused && !this.killSwitch && (!current || current.status !== 'paused')) {
@@ -602,7 +880,7 @@ export class BotRunner {
     if (!bot) return false
     bot.paused = true
     this.store.upsertBot(bot)
-    this.cancelTurn(botId)
+    this.cancelTurn(botId, 'bot pausado pelo humano')
     this.setStatus(botId, 'paused', { task: 'pausado pelo humano' })
     this.releaseComputer(botId, 'bot pausado')
     return true
@@ -620,8 +898,9 @@ export class BotRunner {
   stopAll() {
     this.killSwitch = true
     this.confirmations.denyAll('kill switch')
-    for (const [botId, controller] of this.controllers) {
-      try { controller.abort(new Error('kill switch')) } catch {}
+    for (const [botId] of this.controllers) this.cancelTurn(botId, 'kill switch')
+    for (const [botId] of this.queues) this.cancelTurn(botId, 'kill switch')
+    for (const [botId] of this.controllers) {
       this.setStatus(botId, 'paused', { task: 'kill switch' })
       this.releaseComputer(botId, 'kill switch')
     }
@@ -641,10 +920,33 @@ export class BotRunner {
 
   async dispose() {
     this.disposed = true
-    try { this.stopAll() } catch {}
+    // Unload do plugin: aborta o trabalho ativo, mas preserva o journal e
+    // deixa turnos ainda não iniciados recuperáveis no próximo boot.
+    for (const [botId, controller] of this.controllers) {
+      try { controller.abort(new Error('plugin de bots descarregado')) } catch {}
+      this.setStatus(botId, 'idle', { task: 'plugin descarregado; retomada pendente' })
+    }
+    for (const [botId, queue] of this.queues) {
+      for (const item of queue.splice(0)) {
+        this.durable?.updateTurn(item.run.id, { status: 'queued', error: 'aguardando recuperação após unload' })
+        try { item.reject(Object.assign(new Error('plugin de bots descarregado'), { code: 'UNLOADED' })) } catch {}
+      }
+      this.queues.set(botId, [])
+    }
+    // Espera o catch/finally dos turnos ativos gravar o checkpoint antes de
+    // fechar o journal. Se uma ferramenta demorar, o unload continua após 5 s.
+    await Promise.race([
+      Promise.allSettled([...this.turnPromises]),
+      new Promise((resolve) => { const timer = setTimeout(resolve, 5000); timer.unref?.() })
+    ])
     if (this.watchdog) clearInterval(this.watchdog)
     this.leases.clear()
     this.controllers.clear()
     this.turnStartedAt.clear()
+    this.activeRuns.clear()
+    await this.durable?.close()
   }
+
+
+
 }

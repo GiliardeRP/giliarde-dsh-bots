@@ -9,7 +9,7 @@ import { nextRunAt as nextRoutineRun } from './routines.js'
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 
 const TOOL_NAMES = [
-  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'create_bot',
+  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'get_bot_job', 'wait_bot_job', 'create_bot',
   'computer_screenshot', 'computer_mouse', 'computer_type', 'computer_key', 'computer_scroll',
   'computer_open_app', 'computer_windows', 'computer_wait', 'computer_release'
 ]
@@ -148,6 +148,10 @@ function publicBot(bot, runner) {
     ...bot,
     status,
     cost: runner.costFor(bot.id),
+    effectiveLimits: {
+      maxSteps: Math.max(1, Math.min(200, Number(bot.limits?.maxSteps) || 24)),
+      turnTimeoutMs: Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || 600000))
+    },
     memoryCount: 0
   }
 }
@@ -174,13 +178,14 @@ function sseSend(res, data) {
 }
 
 export class BotsApi {
-  constructor({ ctx, store, runner, groups, desktop, confirmations, config, logger }) {
+  constructor({ ctx, store, runner, groups, desktop, confirmations, durable, config, logger }) {
     this.ctx = ctx
     this.store = store
     this.runner = runner
     this.groups = groups
     this.desktop = desktop
     this.confirmations = confirmations
+    this.durable = durable
     this.config = config
     this.logger = logger
     this.clients = new Set()
@@ -228,6 +233,22 @@ export class BotsApi {
       if (pathname === '/bots-api/desktop/stream') return this.handleDesktopStream(req, res)
       if (req.method === 'GET' && pathname === '/bots-api/bootstrap') return sendJson(res, 200, await this.bootstrap())
       if (req.method === 'GET' && pathname === '/bots-api/desktop') return sendJson(res, 200, { desktop: this.desktop.state(), kill: this.runner.killSwitch })
+      if (req.method === 'GET' && pathname === '/bots-api/runtime') {
+        const full = url.searchParams.get('full') === '1'
+        const summarize = (turn) => full ? turn : ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })
+        return sendJson(res, 200, {
+          ok: true,
+          turns: (this.durable?.listTurns({ limit: 100 }) ?? []).map(summarize),
+          jobs: this.durable?.listJobs({ limit: 100 }) ?? [],
+          approvals: this.durable?.listApprovals({ limit: 100 }) ?? [],
+          queues: this.runner.queues ? [...this.runner.queues].map(([botId, queue]) => ({ botId, size: queue.length })) : []
+        })
+      }
+      if (req.method === 'GET' && pathname.startsWith('/bots-api/jobs/')) {
+        const jobId = pathname.slice('/bots-api/jobs/'.length)
+        const job = this.runner.getJob(jobId)
+        return job ? sendJson(res, 200, { ok: true, job }) : sendJson(res, 404, { ok: false, error: 'job não encontrado' })
+      }
       if (req.method === 'GET' && pathname === '/bots-api/audit') {
         const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get('limit')) || 200))
         return sendJson(res, 200, {
@@ -373,7 +394,12 @@ export class BotsApi {
       interbot: this.store.listInterbot(250),
       settings: this.store.settings(),
       models,
-      toolNames: TOOL_NAMES
+      toolNames: TOOL_NAMES,
+      runtime: {
+        turns: (this.durable?.listTurns({ limit: 50 }) ?? []).map((turn) => ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })),
+        jobs: this.durable?.listJobs({ limit: 50 }) ?? [],
+        approvals: this.durable?.listApprovals({ limit: 50 }) ?? []
+      }
     }
   }
 
@@ -409,6 +435,10 @@ export class BotsApi {
       if (action === 'stop') return this.controlGroup(id, 'stop', res)
       if (action === 'control') return this.controlGroup(id, body.action ?? 'pause', res)
       return this.updateGroup(id, body, res)
+    }
+    if (resource === 'jobs' && id && action === 'cancel') {
+      const ok = this.runner.cancelJob(id, 'cancelado pelo humano')
+      return sendJson(res, ok ? 200 : 404, { ok, job: this.runner.getJob(id) })
     }
     if (resource === 'kill') return this.kill(res)
     if (resource === 'resume-all') return this.resumeAll(res)
@@ -699,7 +729,7 @@ export class BotsApi {
       attachments
     }))
     this.broadcast({ type: 'message', message: human })
-    if (this.isStatusQuery(text) && this.runner.controllers?.has(bot.id)) {
+    if (this.isStatusQuery(text) && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
       const report = this.store.addMessage(defaultMessage({
         chatKey,
         botId: bot.id,
@@ -775,7 +805,7 @@ Agora responda ao humano como ${bot.name}. Confirme que falou com ${answers.map(
               author: { type: 'bot', id: bot.id, name: bot.name },
               text: redact(textOut),
               attachments: outAttachments,
-              meta: { usage: result.usage, toolCalls: result.toolCalls, trace: result.trace, relayed: answers.map(({ target }) => target.id) }
+              meta: { turnId: result.turnId, usage: result.usage, toolCalls: result.toolCalls, trace: result.trace, relayed: answers.map(({ target }) => target.id) }
             }))
             this.broadcast({ type: 'message', message })
           }
@@ -823,7 +853,7 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
         author: { type: 'bot', id: bot.id, name: bot.name },
         text: redact(textOut),
         attachments: outAttachments,
-        meta: { usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
+        meta: { turnId: result.turnId, usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
       }))
       this.broadcast({ type: 'message', message })
     } catch (error) {

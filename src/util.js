@@ -108,8 +108,20 @@ export async function readJson(file, fallback) {
 export async function atomicWriteJson(file, value) {
   await ensureDir(path.dirname(file))
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
-  await fs.writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 })
+  const handle = await fs.open(tmp, 'w', 0o600)
+  try {
+    await handle.writeFile(JSON.stringify(value, null, 2))
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
   await fs.rename(tmp, file)
+  // Best effort: make the directory entry durable too. Some filesystems do not
+  // permit fsync on directories, so a failure here must not fail the write.
+  try {
+    const dir = await fs.open(path.dirname(file), 'r')
+    try { await dir.sync() } finally { await dir.close() }
+  } catch {}
 }
 
 export function normalizeForCompare(text) {

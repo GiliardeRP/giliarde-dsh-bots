@@ -41,10 +41,12 @@ export function classifyToolCall(name, args) {
 }
 
 export class ConfirmationQueue {
-  constructor({ emit, store, logger }) {
+  constructor({ emit, store, durable, logger, timeoutMs }) {
     this.emit = emit
     this.store = store
+    this.durable = durable
     this.logger = logger
+    this.timeoutMs = Math.max(1000, Number(timeoutMs) || 300000)
     this.pending = new Map()
   }
 
@@ -52,9 +54,11 @@ export class ConfirmationQueue {
     return [...this.pending.values()].map(({ resolve, ...entry }) => entry)
   }
 
-  async request({ bot, groupId = null, tool, args, reason, signal, timeoutMs = 300000 }) {
+  async request({ bot, groupId = null, tool, args, reason, signal, turnId = null, timeoutMs = this.timeoutMs }) {
     if (!this.store.settings().requireConfirmation) return true
     const id = uid('ask')
+    const turn = turnId ? this.durable?.getTurn(turnId) : null
+    const effectiveTimeout = Math.max(1000, Number(timeoutMs) || 300000, turn?.deadlineAt ? Number(turn.deadlineAt) - now() + 60000 : 0)
     const entry = {
       id,
       botId: bot?.id ?? null,
@@ -71,8 +75,10 @@ export class ConfirmationQueue {
       entry.resolve = resolve
       this.pending.set(id, entry)
     })
+    this.durable?.createApproval({ id, botId: entry.botId, groupId, tool, args: entry.args, reason, turnId, timeoutMs: effectiveTimeout })
     this.store.addAudit({
       kind: 'approval',
+      turnId,
       botId: entry.botId,
       groupId,
       tool,
@@ -82,7 +88,7 @@ export class ConfirmationQueue {
       result: 'pending'
     })
     this.emit({ type: 'approval.requested', approval: this.publicEntry(entry) })
-    const timer = setTimeout(() => this.resolve(id, false, 'timeout'), timeoutMs)
+    const timer = setTimeout(() => this.resolve(id, false, 'timeout'), effectiveTimeout)
     timer.unref?.()
     if (signal) {
       const abort = () => this.resolve(id, false, 'aborted')
@@ -103,8 +109,10 @@ export class ConfirmationQueue {
     const entry = this.pending.get(id)
     if (!entry) return false
     this.pending.delete(id)
+    this.durable?.updateApproval(id, { status: approved ? 'approved' : 'denied', result: approved ? 'approved' : `denied${note ? `:${note}` : ''}`, resolvedAt: now() })
     this.store.addAudit({
       kind: 'approval-result',
+      turnId: entry.turnId,
       botId: entry.botId,
       groupId: entry.groupId,
       tool: entry.tool,

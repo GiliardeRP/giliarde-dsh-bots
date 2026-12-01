@@ -88,7 +88,7 @@ function resolvePath(bot, cwd, input) {
   return path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(base, raw)
 }
 
-export function createBuiltinTools({ ctx, bot, workspace, runner, store }) {
+export function createBuiltinTools({ ctx, bot, workspace, runner, store, config }) {
   const tools = []
 
   tools.push({
@@ -107,7 +107,7 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store }) {
       const result = await run('/bin/bash', ['-lc', command], {
         cwd,
         signal: exec.signal,
-        timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || 120000)),
+        timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || Number(config?.toolTimeoutMs) || 120000)),
         maxBytes: 400000
       })
       let text = `exit=${result.code}\n--- stdout ---\n${truncate(result.stdout, 30000)}\n--- stderr ---\n${truncate(result.stderr, 12000)}`
@@ -277,9 +277,42 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store }) {
       if (target.id === bot.id) throw new Error('não envie mensagem para você mesmo')
       const text = String(args.text ?? '').slice(0, 8000)
       if (!text.trim()) throw new Error('mensagem vazia')
-      const reply = await runner.sendInterbot(bot, target, text, { wait: args.wait === true, signal: exec.signal })
-      if (reply) return { text: `Resposta de ${target.name}:\n${reply}` }
-      return { text: `Mensagem enviada para ${target.name}. A resposta aparecerá na rede de bots.` }
+      const reply = await runner.sendInterbot(bot, target, text, {
+        wait: args.wait === true,
+        signal: exec.signal,
+        parentTurnId: exec.turnId ?? null
+      })
+      if (typeof reply === 'string' && reply) return { text: `Resposta de ${target.name}:\n${reply}` }
+      if (reply?.jobId) return { text: `Mensagem enviada para ${target.name}. jobId=${reply.jobId}. Use get_bot_job ou wait_bot_job para acompanhar sem polling.` }
+      return { text: `Mensagem enviada para ${target.name}.` }
+    }
+  })
+
+  tools.push({
+    name: 'get_bot_job',
+    description: 'Consult the durable status of a job created by send_bot_message with wait=false. Returns queued/running/completed/failed/cancelled and the result when available.',
+    parameters: obj({ jobId: { type: 'string' } }, ['jobId']),
+    output: textOutput(),
+    async execute(args) {
+      const job = runner.getJob(String(args.jobId ?? ''))
+      if (!job) throw new Error(`job não encontrado: ${args.jobId}`)
+      return { text: `job=${job.id}\nstatus=${job.status}\nfrom=${job.fromName}\nto=${job.toName}\nresult=${job.result ?? ''}\nerror=${job.error ?? ''}` }
+    }
+  })
+
+  tools.push({
+    name: 'wait_bot_job',
+    description: 'Wait for a send_bot_message job to finish, with a deadline, and return its result. Prefer this over sleep/polling.',
+    parameters: obj({ jobId: { type: 'string' }, timeoutMs: { type: 'number' } }, ['jobId']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const job = await runner.waitJob(String(args.jobId ?? ''), {
+        timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || Number(config?.toolTimeoutMs) || 120000)),
+        signal: exec.signal
+      })
+      if (!job) throw new Error('job desapareceu')
+      if (job.status !== 'completed') throw new Error(`job ${job.id} terminou como ${job.status}: ${job.error ?? ''}`)
+      return { text: `job=${job.id}\nstatus=completed\nresult=${job.result ?? ''}` }
     }
   })
 

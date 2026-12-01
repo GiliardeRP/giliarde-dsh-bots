@@ -1,0 +1,293 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { atomicWriteJson, ensureDir, now, readJson, truncate, uid } from './util.js'
+
+const VERSION = 1
+const MAX_MESSAGES = 80
+const MAX_TEXT = 12000
+
+function emptyState() {
+  return { version: VERSION, updatedAt: now(), turns: {}, jobs: {}, approvals: {} }
+}
+
+function clean(value) {
+  return JSON.parse(JSON.stringify(value ?? null))
+}
+
+function messagesForCheckpoint(messages) {
+  if (!Array.isArray(messages)) return []
+  return messages.slice(-MAX_MESSAGES).map((message) => ({
+    role: message.role,
+    source: message.source ?? undefined,
+    toolCallId: message.toolCallId ?? undefined,
+    isError: message.isError ?? undefined,
+    content: Array.isArray(message.content)
+      ? message.content.map((block) => {
+          if (block?.type === 'text') return { type: 'text', text: truncate(block.text ?? '', MAX_TEXT) }
+          if (block?.type === 'tool-call') return { ...block, arguments: String(block.arguments ?? '').slice(0, 16000) }
+          return block
+        })
+      : message.content
+  }))
+}
+
+export class DurableRuntime {
+  constructor(rootDir, { logger } = {}) {
+    this.rootDir = rootDir
+    this.file = path.join(rootDir, 'runtime.json')
+    this.state = emptyState()
+    this.saveTimer = null
+    this.saveChain = Promise.resolve()
+    this.lastError = null
+    this.logger = logger
+    this.loaded = false
+  }
+
+  async load() {
+    if (this.loaded) return this
+    await ensureDir(this.rootDir)
+    const stored = await readJson(this.file, null)
+    if (stored && typeof stored === 'object') {
+      this.state = {
+        ...emptyState(),
+        ...stored,
+        turns: stored.turns ?? {},
+        jobs: stored.jobs ?? {},
+        approvals: stored.approvals ?? {}
+      }
+    }
+    this.loaded = true
+    return this
+  }
+
+  scheduleSave() {
+    if (this.saveTimer) return
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
+      void this.flush()
+    }, 40)
+    this.saveTimer.unref?.()
+  }
+
+  async flush() {
+    const snapshot = clean(this.state)
+    snapshot.updatedAt = now()
+    this.saveChain = this.saveChain
+      .then(() => atomicWriteJson(this.file, snapshot))
+      .catch((error) => {
+        this.lastError = error instanceof Error ? error.message : String(error)
+        this.logger?.warn?.(`bots durable: falha ao salvar runtime: ${this.lastError}`)
+      })
+    return this.saveChain
+  }
+
+  async close() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    await this.flush()
+  }
+
+  prune() {
+    const terminal = Object.values(this.state.turns)
+      .filter((turn) => ['completed', 'failed', 'cancelled'].includes(turn.status))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    for (const turn of terminal.slice(500)) delete this.state.turns[turn.id]
+    const jobs = Object.values(this.state.jobs)
+      .filter((job) => ['completed', 'failed', 'cancelled'].includes(job.status))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    for (const job of jobs.slice(1000)) delete this.state.jobs[job.id]
+    for (const approval of Object.values(this.state.approvals)) {
+      if (approval.status === 'pending' && approval.expiresAt && approval.expiresAt < now()) {
+        approval.status = 'expired'
+        approval.resolvedAt = now()
+        approval.result = 'expired'
+      }
+    }
+  }
+
+  createTurn({ botId, parentTurnId = null, jobId = null, groupId = null, kind = 'chat', chatKey = null, prompt = '', meta = {} }) {
+    const turn = {
+      id: uid('turn'),
+      botId,
+      parentTurnId,
+      jobId,
+      groupId,
+      kind,
+      chatKey,
+      status: 'queued',
+      prompt: truncate(prompt, MAX_TEXT),
+      step: 0,
+      createdAt: now(),
+      startedAt: null,
+      updatedAt: now(),
+      endedAt: null,
+      deadlineAt: null,
+      cancelReason: null,
+      error: null,
+      checkpoint: null,
+      meta
+    }
+    this.state.turns[turn.id] = turn
+    this.prune()
+    this.scheduleSave()
+    return turn
+  }
+
+  getTurn(id) {
+    return this.state.turns[id] ?? null
+  }
+
+  updateTurn(id, patch = {}) {
+    const turn = this.state.turns[id]
+    if (!turn) return null
+    Object.assign(turn, patch, { updatedAt: now() })
+    if (['completed', 'failed', 'cancelled'].includes(turn.status) && !turn.endedAt) turn.endedAt = now()
+    this.scheduleSave()
+    return turn
+  }
+
+  checkpointTurn(id, { messages, step, usage, trace, lastText, phase = 'between_steps', pendingTool = null }) {
+    const turn = this.state.turns[id]
+    if (!turn) return null
+    turn.step = Math.max(turn.step ?? 0, Number(step) || 0)
+    turn.checkpoint = clean({
+      phase,
+      pendingTool,
+      messages: messagesForCheckpoint(messages),
+      step: turn.step,
+      usage: usage ?? null,
+      trace: trace ?? null,
+      lastText: truncate(lastText ?? '', MAX_TEXT),
+      savedAt: now()
+    })
+    turn.updatedAt = now()
+    this.scheduleSave()
+    return turn
+  }
+
+  listTurns({ status, botId, limit = 100 } = {}) {
+    let turns = Object.values(this.state.turns)
+    if (status) turns = turns.filter((turn) => turn.status === status)
+    if (botId) turns = turns.filter((turn) => turn.botId === botId)
+    return turns.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
+  }
+
+  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false }) {
+    const job = {
+      id: uid('job'),
+      fromBotId,
+      fromName,
+      toBotId,
+      toName,
+      parentTurnId,
+      text: truncate(text, MAX_TEXT),
+      wait: Boolean(wait),
+      status: 'queued',
+      createdAt: now(),
+      startedAt: null,
+      updatedAt: now(),
+      completedAt: null,
+      result: null,
+      error: null
+    }
+    this.state.jobs[job.id] = job
+    this.prune()
+    this.scheduleSave()
+    return job
+  }
+
+  getJob(id) {
+    return this.state.jobs[id] ?? null
+  }
+
+  updateJob(id, patch = {}) {
+    const job = this.state.jobs[id]
+    if (!job) return null
+    Object.assign(job, patch, { updatedAt: now() })
+    if (['completed', 'failed', 'cancelled'].includes(job.status) && !job.completedAt) job.completedAt = now()
+    this.scheduleSave()
+    return job
+  }
+
+  listJobs({ status, limit = 100 } = {}) {
+    let jobs = Object.values(this.state.jobs)
+    if (status) jobs = jobs.filter((job) => job.status === status)
+    return jobs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
+  }
+
+  createApproval({ id, botId, groupId, tool, args, reason, turnId = null, timeoutMs = 300000 }) {
+    const approval = {
+      id,
+      botId,
+      groupId,
+      tool,
+      args: clean(args),
+      reason,
+      turnId,
+      status: 'pending',
+      createdAt: now(),
+      expiresAt: now() + Math.max(1000, Number(timeoutMs) || 300000),
+      resolvedAt: null,
+      result: null
+    }
+    this.state.approvals[id] = approval
+    this.scheduleSave()
+    return approval
+  }
+
+  getApproval(id) {
+    return this.state.approvals[id] ?? null
+  }
+
+  updateApproval(id, patch = {}) {
+    const approval = this.state.approvals[id]
+    if (!approval) return null
+    Object.assign(approval, patch, { updatedAt: now() })
+    this.scheduleSave()
+    return approval
+  }
+
+  listApprovals({ status, limit = 100 } = {}) {
+    let approvals = Object.values(this.state.approvals)
+    if (status) approvals = approvals.filter((approval) => approval.status === status)
+    return approvals.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
+  }
+
+  recoverableTurns() {
+    return Object.values(this.state.turns).filter((turn) => {
+      if (turn.status === 'queued') return true
+      if (!['running', 'interrupted'].includes(turn.status)) return false
+      return !turn.checkpoint || turn.checkpoint.phase === 'between_steps'
+    })
+  }
+
+  markOrphans() {
+    for (const turn of Object.values(this.state.turns)) {
+      if (turn.status === 'running') {
+        turn.status = 'interrupted'
+        turn.error = turn.error ?? 'processo interrompido'
+        turn.endedAt = turn.endedAt ?? now()
+        turn.updatedAt = now()
+      }
+    }
+    for (const job of Object.values(this.state.jobs)) {
+      if (['queued', 'running'].includes(job.status)) {
+        job.status = 'interrupted'
+        job.error = job.error ?? 'processo interrompido'
+        job.completedAt = now()
+        job.updatedAt = now()
+      }
+    }
+    for (const approval of Object.values(this.state.approvals)) {
+      if (approval.status === 'pending') {
+        approval.status = 'expired'
+        approval.result = 'processo interrompido'
+        approval.resolvedAt = now()
+        approval.updatedAt = now()
+      }
+    }
+    this.scheduleSave()
+  }
+}

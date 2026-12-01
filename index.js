@@ -1,4 +1,5 @@
 import { BotsStore, chatKeyForBot, defaultMessage } from './src/store.js'
+import { DurableRuntime } from './src/durable.js'
 import { DesktopManager } from './src/desktop.js'
 import { ConfirmationQueue } from './src/policies.js'
 import { BotRunner } from './src/agent-runner.js'
@@ -34,6 +35,9 @@ function defaults(config = {}) {
     geometry: config.geometry ?? '1920x1080',
     browserCommand: config.browserCommand ?? process.env.DSH_BOTS_BROWSER ?? localChrome,
     turnTimeoutMs: Number(config.turnTimeoutMs) || 600000,
+    approvalTimeoutMs: Number(config.approvalTimeoutMs) || 300000,
+    interbotTimeoutMs: Number(config.interbotTimeoutMs) || 600000,
+    toolTimeoutMs: Number(config.toolTimeoutMs) || 120000,
     lockIdleTimeoutMs: Number(config.lockIdleTimeoutMs) || 120000,
     lockWaitTimeoutMs: Number(config.lockWaitTimeoutMs) || 180000,
     maxGroupBotMessages: Number(config.maxGroupBotMessages) || 12
@@ -46,6 +50,9 @@ export async function apply(ctx, rawConfig = {}) {
   await ensureDir(config.dataRoot)
   const store = new BotsStore(config.dataRoot)
   await store.load()
+  const durable = new DurableRuntime(config.dataRoot, { logger: ctx.logger })
+  await durable.load()
+  durable.markOrphans()
 
   const clients = new Set()
   const bus = {
@@ -75,7 +82,9 @@ export async function apply(ctx, rawConfig = {}) {
   const confirmations = new ConfirmationQueue({
     emit: (event) => bus.broadcast(event),
     store,
-    logger: ctx.logger
+    durable,
+    logger: ctx.logger,
+    timeoutMs: config.approvalTimeoutMs
   })
 
   const runner = new BotRunner({
@@ -85,6 +94,7 @@ export async function apply(ctx, rawConfig = {}) {
     bus,
     config,
     confirmations,
+    durable,
     logger: ctx.logger
   })
 
@@ -134,6 +144,7 @@ export async function apply(ctx, rawConfig = {}) {
     groups,
     desktop,
     confirmations,
+    durable,
     config,
     logger: ctx.logger
   })
@@ -141,12 +152,16 @@ export async function apply(ctx, rawConfig = {}) {
   const unsubscribeApi = api.register()
   const unsubscribeBus = bus.subscribe((event) => api.broadcastEvent(event))
 
+  // Recupera turnos/filas duráveis depois que o runtime e a API estão montados.
+  void runner.recover().catch((error) => ctx.logger?.warn?.(`bots: recuperação falhou: ${String(error)}`))
+
   ctx.effect(() => async () => {
     unsubscribeBus()
     unsubscribeApi()
     groups.dispose()
     routines.dispose()
     await runner.dispose()
+    await durable.close()
     await desktop.stop()
     await store.close()
     clients.clear()

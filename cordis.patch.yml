@@ -9,6 +9,9 @@
         # browserCommand: "google-chrome --no-sandbox" (padrão: DSH_BOTS_BROWSER, CHROME_PATH ou google-chrome)
         geometry: 1920x1080
         turnTimeoutMs: 600000
+        toolTimeoutMs: 120000
+        approvalTimeoutMs: 300000
+        interbotTimeoutMs: 600000
         lockIdleTimeoutMs: 120000
         lockWaitTimeoutMs: 180000
         desktopIdleStopMs: 120000
