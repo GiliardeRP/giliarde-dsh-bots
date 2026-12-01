@@ -1081,10 +1081,11 @@ window.__ModuleLoader__.load({
       const name = String(item.name ?? '')
       const isPdf = /pdf/iu.test(media) || /\.pdf$/iu.test(name)
       const isAudio = /^audio\//iu.test(media) || /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/iu.test(name)
+      const isVideo = /^video\//iu.test(media) || /\.(mp4|webm|mov|mkv)$/iu.test(name)
       const href = downloadHref(item.url)
       return h(Modal, { title: item.name ?? 'Arquivo', onClose, wide: true },
         h('div', { className: 'bots-previewmeta' }, h('span', null, item.author ? `${item.author} · ` : ''), h('span', { className: 'bots-hint' }, `${item.kind === 'image' ? 'Imagem' : isText ? 'Texto' : 'Arquivo'}${item.size ? ` · ${Math.max(1, Math.round(item.size / 1024))} KB` : ''}`)),
-        isImage && sourceUrl ? h('div', { className: 'bots-previewimage' }, h('img', { src: sourceUrl, alt: item.name ?? '' })) : isPdf && sourceUrl ? h('iframe', { className: 'bots-previewpdf', src: sourceUrl, title: name || 'PDF' }) : isAudio && sourceUrl ? h('div', { className: 'bots-previewaudio' }, h('audio', { controls: true, src: sourceUrl }), h('span', { className: 'bots-hint' }, 'Áudio — use o player acima ou baixe o arquivo.')) : isText ? h('pre', { className: 'bots-previewtext' }, error ? `Erro ao abrir: ${error}` : text ?? 'Carregando…') : h('div', { className: 'bots-previewempty' }, h(IconFile, { size: 34 }), h('b', null, item.name ?? 'Arquivo'), h('span', { className: 'bots-hint' }, 'Pré-visualização não disponível para este tipo. Baixe para abrir no aplicativo.'))
+        isImage && sourceUrl ? h('div', { className: 'bots-previewimage' }, h('img', { src: sourceUrl, alt: item.name ?? '' })) : isPdf && sourceUrl ? h('iframe', { className: 'bots-previewpdf', src: sourceUrl, title: name || 'PDF' }) : isAudio && sourceUrl ? h('div', { className: 'bots-previewaudio' }, h('audio', { controls: true, src: sourceUrl }), h('span', { className: 'bots-hint' }, 'Áudio — use o player acima ou baixe o arquivo.')) : isVideo && sourceUrl ? h('div', { className: 'bots-previewvideo' }, h('video', { controls: true, src: sourceUrl, style: { maxWidth: '100%', maxHeight: '65vh', borderRadius: 8 } }), h('span', { className: 'bots-hint' }, 'Vídeo — use o player acima ou baixe o arquivo.')) : isText ? h('pre', { className: 'bots-previewtext' }, error ? `Erro ao abrir: ${error}` : text ?? 'Carregando…') : h('div', { className: 'bots-previewempty' }, h(IconFile, { size: 34 }), h('b', null, item.name ?? 'Arquivo'), h('span', { className: 'bots-hint' }, 'Pré-visualização não disponível para este tipo. Baixe para abrir no aplicativo.'))
         , h('div', { className: 'bots-previewfoot' },
           href ? h('a', { className: 'bots-libdownload', href, download: item.name ?? 'arquivo', onClick: (event) => event.stopPropagation() }, h(IconDown, { size: 13 }), 'Baixar') : h('button', { className: 'bots-libdownload', onClick: () => triggerTextDownload(item.name, text ?? item.text ?? '') }, h(IconDown, { size: 13 }), 'Baixar')
         )
@@ -1212,7 +1213,7 @@ window.__ModuleLoader__.load({
                 onClick: () => setPreview(previewItem)
               })
               const ext = (/\.([a-z0-9]{2,6})$/iu.exec(name)?.[1] ?? '').toUpperCase()
-              const mediaLabel = /pdf/iu.test(mediaType) || ext === 'PDF' ? 'PDF' : /^audio\//iu.test(mediaType) ? 'Áudio' : /^text\//iu.test(mediaType) || ['TXT','MD','CSV','JSON','LOG'].includes(ext) ? 'Texto' : ext || 'Arquivo'
+              const mediaLabel = /pdf/iu.test(mediaType) || ext === 'PDF' ? 'PDF' : /^audio\//iu.test(mediaType) ? 'Áudio' : /^video\//iu.test(mediaType) || ['MP4','WEBM','MOV','MKV'].includes(ext) ? 'Vídeo' : /^text\//iu.test(mediaType) || ['TXT','MD','CSV','JSON','LOG'].includes(ext) ? 'Texto' : ext || 'Arquivo'
               return h('button', { key: item.id ?? item.url, className: 'bots-filecard', onClick: () => setPreview(previewItem), title: `Abrir ${name}` },
                 h('span', { className: 'bots-filecardicon' }, h(IconFile, { size: 18 })),
                 h('span', { className: 'bots-filecardtext' }, h('b', { title: name }, name), h('small', null, `${mediaLabel}${item.size ? ` · ${formatBytes(item.size)}` : ''}`))
@@ -2410,7 +2411,7 @@ window.__ModuleLoader__.load({
           h(Avatar, { value: bot.avatar, name: bot.name, large: true }),
           h('div', { className: 'bots-detailtitle' },
             h('div', { className: 'bots-name' }, bot.name, bot.canManage ? h('span', { className: 'bots-chip busy', style: { marginLeft: 6 } }, 'gestor') : null),
-            h('div', { className: 'bots-sub' }, `${bot.description || 'sem descrição'} · ${statusLabel(status?.status)}`),
+            h('div', { className: 'bots-sub' }, `${bot.description || 'sem descrição'} · ${statusLabel(status?.status)}${status?.task ? ` · ${status.task}` : ''}`),
             h('div', { className: 'bots-contextrow' }, h(ContextMeter, { used: contextUsed, window: contextWindow }))
           ),
           h('div', { className: 'bots-spacer' }),
@@ -2426,7 +2427,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bots-subtabs' },
           ['chat', 'config', 'memory', 'routines', 'library'].map((key) => h('button', { key, className: cx('bots-subtab', tab === key && 'active'), onClick: () => setTab(key) }, key === 'chat' ? 'Chat 1:1' : key === 'config' ? 'Configuração' : key === 'memory' ? 'Memória' : key === 'routines' ? 'Rotinas' : 'Biblioteca'))
         ),
-        tab === 'routines' ? h(BotRoutines, { store, bot }) : tab === 'chat' ? h('div', { className: 'bots-chatpane' }, h(ExecutionPanel, { store, bot, execution: state.executions?.[bot.id] }), h(ChatThread, {
+        tab === 'routines' ? h(BotRoutines, { store, bot }) : tab === 'chat' ? h(ChatThread, {
           messages,
           botMap,
           typing,
@@ -2462,7 +2463,7 @@ window.__ModuleLoader__.load({
             onSave: (patch) => store.api(`bots/${bot.id}`, patch).catch(() => {}),
             onOpenConfig: () => setTab('config')
           }
-        })) : tab === 'config' ? h(BotConfig, { store, bot, onChanged: () => {} }) : tab === 'memory' ? h(BotMemory, { store, bot }) : h(LibraryPanel, { messages, title: bot.name }),
+        }) : tab === 'config' ? h(BotConfig, { store, bot, onChanged: () => {} }) : tab === 'memory' ? h(BotMemory, { store, bot }) : h(LibraryPanel, { messages, title: bot.name }),
         confirm ? h(ConfirmModal, {
           title: 'Apagar bot',
           text: `Apagar ${bot.name}? O histórico do chat some e ele sai dos grupos.`,

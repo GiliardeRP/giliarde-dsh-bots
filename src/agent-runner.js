@@ -181,7 +181,8 @@ export class BotRunner {
       ? `\n\nGRUPO ATUAL: "${group.name}" (${group.topic || 'sem tema'}). Membros: ${group.memberBotIds.map((id) => this.store.getBot(id)?.name).filter(Boolean).join(', ')}.\nModo: ${group.mode === 'free' ? 'conversa livre' : 'só quando o humano falar'}.\nSe realmente não tiver nada a acrescentar, responda exatamente: PASS — mas não use PASS para evitar participar; reaja às mensagens dos outros bots.`
       : ''
     const cost = this.costFor(bot.id)
-    return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
+    return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
+- Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
 - No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
 - Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
   }
@@ -278,19 +279,19 @@ export class BotRunner {
     return memory
   }
 
-  async executeTool(bot, tool, args, signal, kind, groupId, turnId = null, toolCallId = null) {
+  async executeTool(bot, tool, args, signal, kind, groupId, turnId = null, toolCallId = null, chatKey = null) {
     const blocked = this.permissionDenied(bot, tool.name, args)
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
     if (risk && bot.permissionLevel !== 'root') {
-      if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Aguardando aprovação humana', detail: `${tool.name}: ${risk}`, tool: tool.name })
+      if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Esperando você aprovar', detail: `${tool.name}: ${risk}`, tool: tool.name })
       const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId, replaySafe: tool.replaySafe === true })
       if (!approved) return { content: [{ type: 'text', text: `Ação "${tool.name}" exige confirmação do humano e foi negada.` }], isError: true }
     }
     let value
     let isError = false
     try {
-      value = await tool.execute(args, { signal, turnId, toolCallId })
+      value = await tool.execute(args, { signal, turnId, toolCallId, chatKey, groupId })
     } catch (error) {
       isError = true
       value = { text: `Erro em ${tool.name}: ${error instanceof Error ? error.message : String(error)}` }
@@ -462,10 +463,29 @@ export class BotRunner {
     return count
   }
 
+  toolActivityLabel(name) {
+    return ({
+      bash: 'Rodando um comando', read: 'Lendo um arquivo', write: 'Salvando um arquivo',
+      edit: 'Editando um arquivo', glob: 'Procurando arquivos', grep: 'Procurando no código',
+      web_search: 'Pesquisando na web', web_fetch: 'Abrindo uma página',
+      send_bot_message: 'Falando com outro bot', send_file: 'Anexando um arquivo',
+      create_bot: 'Criando um bot', list_bots: 'Vendo os bots',
+      computer_screenshot: 'Olhando a tela', computer_mouse: 'Usando o mouse',
+      computer_type: 'Digitando', computer_key: 'Usando o teclado',
+      computer_open_app: 'Abrindo um aplicativo', computer_windows: 'Vendo as janelas'
+    })[name] ?? `Usando ${name}`
+  }
+
   activity(turn, activity) {
     if (!turn?.id) return null
     this.durable?.updateActivity(turn.id, activity)
-    this.emit({ type: 'execution.updated', botId: turn.botId, execution: this.executionSnapshot(turn.botId) })
+    const botId = turn.botId
+    if (['completed', 'cancelled', 'interrupted', 'failed'].includes(activity.phase)) {
+      this.setStatus(botId, 'idle', { task: '', lastActivityAt: now() })
+    } else if (['running', 'queued'].includes(turn.status)) {
+      this.setStatus(botId, 'thinking', { task: activity.label })
+    }
+    this.emit({ type: 'execution.updated', botId, execution: this.executionSnapshot(botId) })
     return activity
   }
 
@@ -546,7 +566,7 @@ export class BotRunner {
     return true
   }
 
-  async runTurnInternal(bot, { prompt, groupId, kind, disableInterbot = false, signal = null, parentTurnId = null, jobId = null, forceResume = false }, run = null) {
+  async runTurnInternal(bot, { prompt, groupId, chatKey = null, kind, disableInterbot = false, signal = null, parentTurnId = null, jobId = null, forceResume = false }, run = null) {
     if (this.disposed) throw new Error('plugin de bots descarregado')
     if (this.killSwitch) throw new Error('kill switch ativo')
     if (bot.paused) throw new Error('bot pausado')
@@ -562,7 +582,7 @@ export class BotRunner {
     this.stoppedTurns.delete(bot.id)
     this.turnStartedAt.set(bot.id, now())
     this.durable?.updateTurn(turn.id, { status: 'running', startedAt: turn.startedAt ?? now(), deadlineAt })
-    this.activity(turn, { phase: 'thinking', label: 'Interpretando pedido', detail: null, tool: null })
+    this.activity(turn, { phase: 'thinking', label: 'Entendendo o pedido', detail: null, tool: null })
     this.recordEvent('turn.started', { turnId: turn.id, jobId: turn.jobId, data: { resume: Boolean(checkpoint), forceResume } })
     this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
     if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, { status: 'running', startedAt: now(), turnId: turn.id })
@@ -638,7 +658,7 @@ export class BotRunner {
           if (!tool) throw new Error(`ferramenta pendente não existe mais: ${pending.name}`)
           toolInFlight = true
           toolLedger[pending.id] = { status: 'in_flight', name: pending.name, replaySafe: pending.replaySafe === true, args: pending.args ?? {}, startedAt: now() }
-          const outcome = await this.executeTool(bot, tool, pending.args ?? {}, controller.signal, kind, groupId, turn.id, pending.id)
+          const outcome = await this.executeTool(bot, tool, pending.args ?? {}, controller.signal, kind, groupId, turn.id, pending.id, chatKey)
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1
           if (!controller.signal.aborted) toolInFlight = false
@@ -666,7 +686,7 @@ export class BotRunner {
         }
         if (this.killSwitch) throw new Error('kill switch ativo')
         if (bot.paused) throw new Error('bot pausado')
-        this.activity(turn, { phase: 'thinking', label: 'Planejando próxima etapa', detail: null, tool: null })
+        this.activity(turn, { phase: 'thinking', label: 'Trabalhando no pedido', detail: null, tool: null })
         const modelStart = now()
         const result = await this.callModel({ bot, system, messages, tools: toolList, signal: controller.signal })
         traceLlmCalls += 1
@@ -755,13 +775,13 @@ export class BotRunner {
           toolInFlight = true
           toolLedger[call.id] = { status: 'in_flight', name: call.name, replaySafe: tool.replaySafe === true, args, startedAt: now() }
           saveCheckpoint('tool_in_flight', { id: call.id, name: call.name, args, replaySafe: tool.replaySafe === true }, { previousMessages: messagesBeforeCall })
-          this.activity(turn, { phase: 'tool', label: `Executando ${call.name}`, detail: redact(truncate(JSON.stringify(args), 180)), tool: call.name })
+          this.activity(turn, { phase: 'tool', label: this.toolActivityLabel(call.name), detail: redact(truncate(JSON.stringify(args), 180)), tool: call.name })
           this.recordEvent('tool.intent', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, replaySafe: tool.replaySafe === true } })
-          const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id)
+          const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id, chatKey)
           if (!controller.signal.aborted) toolInFlight = false
           toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: tool.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
           this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), replaySafe: tool.replaySafe === true } })
-          this.activity(turn, { phase: 'thinking', label: 'Processando resultado', detail: call.name, tool: call.name })
+          this.activity(turn, { phase: 'thinking', label: 'Vendo o resultado', detail: call.name, tool: call.name })
           if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1
@@ -831,7 +851,7 @@ export class BotRunner {
         trace: completed.trace,
         step: steps
       })
-      this.activity(turn, { phase: 'completed', label: 'Tarefa concluída', detail: null, tool: null })
+      this.activity(turn, { phase: 'completed', label: 'Pronto', detail: null, tool: null })
       this.recordEvent('turn.completed', { turnId: turn.id, jobId: turn.jobId, data: { step: steps, toolCalls: traceToolCalls } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
@@ -946,7 +966,9 @@ export class BotRunner {
       chatKey,
       botId: bot.id,
       author: { type: 'bot', id: bot.id, name: bot.name },
-      text: `Entendi. Vou executar isso em segundo plano: "${truncate(String(text ?? '').replace(/\s+/gu, ' ').trim(), 180)}". Primeiro passo: organizar o pedido e verificar o que já existe.\n\nPode continuar conversando enquanto eu trabalho.`,
+      text: /\b(vídeo|video|mp4|render|narração|narrar)\b/iu.test(String(text ?? ''))
+        ? 'Fechado. Já tô cuidando disso — te mando o vídeo aqui quando ficar pronto.'
+        : 'Beleza, já comecei. Vou tocando aqui e te aviso quando tiver algo.',
       meta: { ack: true, executionId: turnId, kind: 'execution-ack' }
     }))
     this.emit({ type: 'message', message })
@@ -1027,8 +1049,8 @@ export class BotRunner {
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error)
       const fallback = isStatus
-        ? `Sim, a execução continua. Agora: ${execution.label}${execution.detail ? ` — ${execution.detail}` : ''}.${jobs.length ? ` Jobs recentes: ${jobs.slice(0, 4).map((job) => `${job.toName}: ${job.status}`).join(', ')}.` : ''}`
-        : `Anotei sua orientação. A execução continua; vou incorporá-la no próximo passo.`
+        ? `Tô nisso ainda. Agora: ${execution.label.toLowerCase()}${execution.detail ? ` (${execution.detail})` : ''}.${jobs.length ? ` ${jobs.slice(0, 4).map((job) => `${job.toName}: ${job.status}`).join(', ')}.` : ''}`
+        : `Anotei. Vou levar isso em conta no próximo passo.`
       this.recordEvent('conversation.failed', { turnId: execution.executionId, data: { error: truncate(raw, 300) } })
       this.store.addAudit({ kind: 'conversation-error', botId: bot.id, turnId: execution.executionId, tool: 'conversation', args: { text: truncate(command, 200) }, risk: null, result: truncate(raw, 300) })
       const message = this.store.addMessage(defaultMessage({
@@ -1114,6 +1136,7 @@ export class BotRunner {
       const result = await this.runTurn(toBot, {
         prompt,
         kind: 'interbot',
+        chatKey: chatKeyForBot(toBot.id),
         parentTurnId: job.parentTurnId,
         jobId: job.id,
         signal

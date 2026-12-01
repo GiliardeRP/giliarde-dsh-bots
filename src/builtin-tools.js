@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { truncate } from './util.js'
+import { chatKeyForBot, defaultMessage } from './store.js'
 
 function run(command, args, options = {}) {
   return new Promise((resolve) => {
@@ -259,6 +260,41 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
         ? 'Nenhum outro bot cadastrado.'
         : bots.map((item) => `- ${item.name} (id ${item.id}) · ${item.status?.status ?? (item.paused ? 'pausado' : 'ocioso')} · ${item.description || 'sem descrição'}${item.canManage ? ' · gestor' : ''}`).join('\n')
       return { text }
+    }
+  })
+
+  tools.push({
+    name: 'send_file',
+    description: 'Attach a local file (video, image, PDF, text, etc.) directly in the current chat so the human can open or download it. Use this instead of only pasting a path or URL.',
+    parameters: obj({ path: { type: 'string' }, name: { type: 'string' }, caption: { type: 'string' } }, ['path']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const file = resolvePath(bot, workspace, String(args.path ?? ''))
+      const stat = await fs.stat(file)
+      if (!stat.isFile()) throw new Error('não é um arquivo')
+      if (stat.size > 200 * 1024 * 1024) throw new Error('arquivo maior que 200 MB')
+      const name = String(args.name ?? path.basename(file)).slice(0, 200)
+      const ext = path.extname(name).toLowerCase()
+      const mime = ({
+        '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+        '.pdf': 'application/pdf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg',
+        '.txt': 'text/plain', '.md': 'text/markdown', '.json': 'application/json', '.csv': 'text/csv'
+      })[ext] ?? 'application/octet-stream'
+      const upload = await store.saveUpload(await fs.readFile(file), name, mime)
+      const attachment = store.publicUpload(upload)
+      const chatKey = exec.chatKey || chatKeyForBot(bot.id)
+      const message = store.addMessage(defaultMessage({
+        chatKey,
+        groupId: exec.groupId ?? null,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: String(args.caption ?? `Arquivo: ${name}`),
+        attachments: [attachment],
+        meta: { turnId: exec.turnId ?? null, fileAttachment: true }
+      }))
+      runner.emit({ type: 'message', message })
+      return { text: `Arquivo anexado no chat: ${name} (${Math.max(1, Math.round(stat.size / 1024))} KB).` }
     }
   })
 
