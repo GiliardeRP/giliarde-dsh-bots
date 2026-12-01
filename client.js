@@ -1626,7 +1626,6 @@ window.__ModuleLoader__.load({
           computerUse: form.computerUse,
           canManage: form.canManage,
           autonomy: form.autonomy,
-          turnTimeoutMs: Math.max(10, Math.min(1800, Number(form.turnTimeoutSec) || 180)) * 1000,
           limits: { maxSteps: form.maxSteps, maxTokensHour: form.maxTokensHour, maxTokensDay: form.maxTokensDay },
           ...(avatar ? { avatar } : {})
         }).then(() => onClose()).catch((err) => setError(err.message)).finally(() => setBusy(false))
@@ -1763,7 +1762,6 @@ window.__ModuleLoader__.load({
         computerUse: bot.computerUse !== false,
         canManage: bot.canManage === true,
         autonomy: bot.autonomy ?? 'on_call',
-        turnTimeoutSec: Math.round((bot.turnTimeoutMs ?? 600000) / 1000),
         maxSteps: bot.limits?.maxSteps ?? 24,
         maxTokensHour: bot.limits?.maxTokensHour ?? 250000,
         maxTokensDay: bot.limits?.maxTokensDay ?? 1000000,
@@ -1784,8 +1782,7 @@ window.__ModuleLoader__.load({
           computerUse: bot.computerUse !== false,
           canManage: bot.canManage === true,
           autonomy: bot.autonomy ?? 'on_call',
-          turnTimeoutSec: Math.round((bot.turnTimeoutMs ?? 600000) / 1000),
-          maxSteps: bot.limits?.maxSteps ?? 24,
+            maxSteps: bot.limits?.maxSteps ?? 24,
           maxTokensHour: bot.limits?.maxTokensHour ?? 250000,
           maxTokensDay: bot.limits?.maxTokensDay ?? 1000000,
           disabledTools: bot.disabledTools ?? []
@@ -1806,7 +1803,6 @@ window.__ModuleLoader__.load({
           computerUse: form.computerUse,
           canManage: form.canManage,
           autonomy: form.autonomy,
-          turnTimeoutMs: Math.max(10, Math.min(1800, Number(form.turnTimeoutSec) || 180)) * 1000,
           limits: { maxSteps: form.maxSteps, maxTokensHour: form.maxTokensHour, maxTokensDay: form.maxTokensDay },
           disabledTools: form.disabledTools
         }).then(() => { onChanged?.(); }).catch((err) => setError(err.message)).finally(() => setBusy(false))
@@ -1845,11 +1841,10 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'bots-grid2' },
             h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Máximo de passos'), h('input', { className: 'bots-input', type: 'number', value: form.maxSteps, onChange: (e) => setForm({ ...form, maxSteps: Number(e.target.value) }) })),
-            h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tempo máximo de resposta (segundos)'), h('input', { className: 'bots-input', type: 'number', min: 10, max: 1800, value: form.turnTimeoutSec, onChange: (e) => setForm({ ...form, turnTimeoutSec: Number(e.target.value) }) }), h('span', { className: 'bots-hint' }, '10 a 1800 s. Vale para cada turno deste bot.'))
-          ),
-          h('div', { className: 'bots-field' },
-            h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
-            h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
+            h('div', { className: 'bots-field' },
+              h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
+              h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
+            )
           ),
           h('div', { className: 'bots-grid2' },
             h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/hora'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensHour, onChange: (e) => setForm({ ...form, maxTokensHour: Number(e.target.value) }) })),
