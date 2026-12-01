@@ -181,7 +181,15 @@ export class BotRunner {
       ? `\n\nGRUPO ATUAL: "${group.name}" (${group.topic || 'sem tema'}). Membros: ${group.memberBotIds.map((id) => this.store.getBot(id)?.name).filter(Boolean).join(', ')}.\nModo: ${group.mode === 'free' ? 'conversa livre' : 'só quando o humano falar'}.\nSe realmente não tiver nada a acrescentar, responda exatamente: PASS — mas não use PASS para evitar participar; reaja às mensagens dos outros bots.`
       : ''
     const cost = this.costFor(bot.id)
-    return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
+    return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO DE TRABALHO (ao lado do humano):
+- Em pedido de trabalho, antes da primeira ferramenta, envie UM ack curto e natural com 'chat_reply'. Em papo trivial, responda direto.
+- Antes de cada etapa relevante, chame 'status_update' com 2 a 6 palavras no gerúndio, no idioma do humano. Não repita o mesmo texto e não invente atividade.
+- Se o humano mandar uma mensagem durante a tarefa, responda no chat com 'chat_reply' sem encerrar a tarefa; se for mudança de rumo, confirme em uma frase e ajuste o plano. A orientação nova chega ao runner.
+- Não peça desculpas nem anuncie que “vai realizar a tarefa”. Não exponha raciocínio interno.
+- Em ação irreversível (push, MR, envio, apagar, pagar, publicar), mostre o preview e espere OK antes.
+- Ao terminar, limpe o status com 'status_update' vazio e entregue o resultado no chat.
+
+MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
 - Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
 - No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
 - Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
@@ -489,6 +497,14 @@ export class BotRunner {
     return activity
   }
 
+  setToolStatus(turnId, text) {
+    const turn = this.durable?.getTurn(turnId)
+    if (!turn) return null
+    const label = String(text ?? '').trim().slice(0, 80)
+    this.activity(turn, { phase: 'status', label, detail: null, tool: null })
+    return label
+  }
+
   executionSnapshot(botId) {
     const active = this.durable?.activeTurn(botId)
     if (!active) return null
@@ -775,13 +791,13 @@ export class BotRunner {
           toolInFlight = true
           toolLedger[call.id] = { status: 'in_flight', name: call.name, replaySafe: tool.replaySafe === true, args, startedAt: now() }
           saveCheckpoint('tool_in_flight', { id: call.id, name: call.name, args, replaySafe: tool.replaySafe === true }, { previousMessages: messagesBeforeCall })
-          this.activity(turn, { phase: 'tool', label: this.toolActivityLabel(call.name), detail: redact(truncate(JSON.stringify(args), 180)), tool: call.name })
+          if (!tool.uiSilent) this.activity(turn, { phase: 'tool', label: this.toolActivityLabel(call.name), detail: redact(truncate(JSON.stringify(args), 180)), tool: call.name })
           this.recordEvent('tool.intent', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, replaySafe: tool.replaySafe === true } })
           const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id, chatKey)
           if (!controller.signal.aborted) toolInFlight = false
           toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: tool.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
           this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), replaySafe: tool.replaySafe === true } })
-          this.activity(turn, { phase: 'thinking', label: 'Vendo o resultado', detail: call.name, tool: call.name })
+          if (!tool.uiSilent) this.activity(turn, { phase: 'thinking', label: 'Vendo o resultado', detail: call.name, tool: call.name })
           if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1

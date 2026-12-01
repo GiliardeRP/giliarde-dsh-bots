@@ -264,6 +264,41 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
   })
 
   tools.push({
+    name: 'status_update',
+    description: 'Atualiza a linha de status viva da UI com o que você está fazendo AGORA. 2 a 6 palavras, gerúndio, específico e no mesmo idioma do usuário. Não aparece como mensagem no chat. Use antes de cada etapa relevante. Envie texto vazio para limpar.',
+    parameters: obj({ text: { type: 'string' } }, ['text']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const text = String(args.text ?? '').trim().slice(0, 80)
+      if (!exec.turnId) return { text: 'sem turno ativo para atualizar status' }
+      runner.setToolStatus(exec.turnId, text || null)
+      return { text: text ? `status: ${text}` : 'status limpo' }
+    }
+  })
+
+  tools.push({
+    name: 'chat_reply',
+    description: 'Envia uma mensagem ao humano no chat imediatamente, sem encerrar a tarefa em andamento. Use para o ack inicial, responder perguntas durante o trabalho, confirmar mudança de rumo e avisar o resultado final. Seja curto e natural; não despeje raciocínio.',
+    parameters: obj({ text: { type: 'string' } }, ['text']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const text = String(args.text ?? '').trim().slice(0, 4000)
+      if (!text) throw new Error('texto vazio')
+      const chatKey = exec.chatKey || chatKeyForBot(bot.id)
+      const message = store.addMessage(defaultMessage({
+        chatKey,
+        groupId: exec.groupId ?? null,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text,
+        meta: { turnId: exec.turnId ?? null, midTaskReply: true }
+      }))
+      runner.emit({ type: 'message', message })
+      return { text: 'Mensagem enviada no chat; a tarefa continua.' }
+    }
+  })
+
+  tools.push({
     name: 'send_file',
     description: 'Attach a local file (video, image, PDF, text, etc.) directly in the current chat so the human can open or download it. Use this instead of only pasting a path or URL.',
     parameters: obj({ path: { type: 'string' }, name: { type: 'string' }, caption: { type: 'string' } }, ['path']),
@@ -375,6 +410,9 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
   })
 
   const replaySafe = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'wait_bot_job', 'computer_screenshot', 'computer_windows'])
-  for (const tool of tools) tool.replaySafe = replaySafe.has(tool.name)
+  for (const tool of tools) {
+    tool.replaySafe = replaySafe.has(tool.name)
+    tool.uiSilent = ['status_update', 'chat_reply'].includes(tool.name)
+  }
   return tools
 }

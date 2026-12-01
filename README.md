@@ -20,8 +20,11 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.8.8
+## Novidades 1.8.9
 
+- **`chat_reply`**: o agente fala no chat no meio da tarefa sem encerrar o turno;
+- **`status_update`**: status vivo de 2–6 palavras, antes de cada etapa, atualizado no cabeçalho;
+- **modo de trabalho ao lado do humano**: ack curto, status por etapa e conversa paralela sem respostas robóticas;
 - **sem confirmação automática**: o bot não envia mais “Beleza, já comecei…”; ele só responde quando o humano pergunta ou quando termina;
 - **Ctrl+V de imagem no campo de mensagem**: imagens da área de transferência entram como anexo pelo mesmo pipeline de upload do drag-and-drop;
 - **anexo automático de entregáveis**: se a resposta final citar um arquivo de mídia servido por localhost/rede privada, ele é baixado e anexado à mensagem; `send_file` continua disponível para o agente;
@@ -153,16 +156,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.8.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.9.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.8.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.9.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.8.8.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.8.9.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
