@@ -51,15 +51,109 @@ export class ConfirmationQueue {
   }
 
   list() {
-    return [...this.pending.values()].map(({ resolve, ...entry }) => entry)
+    return [...this.pending.values()].map((entry) => this.publicEntry(entry))
   }
 
-  async request({ bot, groupId = null, tool, args, reason, signal, turnId = null, timeoutMs = this.timeoutMs }) {
+  publicEntry(entry) {
+    const { resolve, waiters, timer, ...rest } = entry
+    return rest
+  }
+
+  _find(turnId, toolCallId) {
+    if (!toolCallId) return null
+    for (const entry of this.pending.values()) {
+      if (entry.turnId === turnId && entry.toolCallId === toolCallId) return entry
+    }
+    return null
+  }
+
+  _durableForCall(turnId, toolCallId) {
+    if (!toolCallId) return null
+    return this.durable?.listApprovals({ limit: 1000 })
+      ?.find((approval) => approval.turnId === turnId && approval.toolCallId === toolCallId) ?? null
+  }
+
+  _hydrate(approval, { restored = true } = {}) {
+    if (this.pending.has(approval.id)) return this.pending.get(approval.id)
+    const entry = {
+      id: approval.id,
+      botId: approval.botId,
+      botName: this.store.getBot(approval.botId)?.name ?? 'Bot',
+      groupId: approval.groupId,
+      tool: approval.tool,
+      args: approval.args ?? {},
+      reason: approval.reason,
+      risk: approval.reason,
+      turnId: approval.turnId,
+      toolCallId: approval.toolCallId,
+      createdAt: approval.createdAt,
+      expiresAt: approval.expiresAt,
+      restored,
+      status: approval.status,
+      resolve: null,
+      waiters: [],
+      timer: null
+    }
+    this.pending.set(entry.id, entry)
+    this._schedule(entry)
+    return entry
+  }
+
+  restore() {
+    let count = 0
+    for (const approval of this.durable?.listApprovals({ status: 'pending', limit: 1000 }) ?? []) {
+      if (approval.expiresAt && approval.expiresAt <= now()) {
+        this.durable.updateApproval(approval.id, { status: 'denied', result: 'denied:timeout-apos-reinicio', resolvedAt: now() })
+        continue
+      }
+      this._hydrate(approval)
+      this.durable?.appendEvent({ type: 'approval.restored', turnId: approval.turnId, approvalId: approval.id, data: { toolCallId: approval.toolCallId } })
+      count += 1
+    }
+    return count
+  }
+
+  _schedule(entry) {
+    if (entry.timer) return
+    const remaining = entry.expiresAt ? Math.max(1000, Number(entry.expiresAt) - now()) : this.timeoutMs
+    entry.timer = setTimeout(() => this.resolve(entry.id, false, 'timeout'), remaining)
+    entry.timer.unref?.()
+  }
+
+  _wait(entry, signal) {
+    return new Promise((resolve) => {
+      entry.waiters.push(resolve)
+      this._schedule(entry)
+      if (signal) {
+        const abort = () => this.resolve(entry.id, false, 'aborted')
+        if (signal.aborted) abort()
+        else signal.addEventListener('abort', abort, { once: true })
+      }
+    })
+  }
+
+  async request({ bot, groupId = null, tool, args, reason, signal, turnId = null, toolCallId = null, timeoutMs = this.timeoutMs }) {
     if (!this.store.settings().requireConfirmation) return true
+    // Idempotência da aprovação: a mesma chamada de ferramenta no mesmo turno
+    // reutiliza o pedido persistido, mesmo depois de um reinício.
+    let entry = this._find(turnId, toolCallId)
+    if (!entry) {
+      const existing = this._durableForCall(turnId, toolCallId)
+      if (existing) {
+        if (existing.status === 'approved') return true
+        if (existing.status === 'denied' || existing.status === 'expired') return false
+        entry = this._hydrate(existing)
+      }
+    }
+    if (entry) {
+      if (entry.status === 'approved') return true
+      if (entry.status === 'denied' || entry.status === 'expired') return false
+      return this._wait(entry, signal)
+    }
     const id = uid('ask')
     const turn = turnId ? this.durable?.getTurn(turnId) : null
     const effectiveTimeout = Math.max(1000, Number(timeoutMs) || 300000, turn?.deadlineAt ? Number(turn.deadlineAt) - now() + 60000 : 0)
-    const entry = {
+    entry = {
       id,
       botId: bot?.id ?? null,
       botName: bot?.name ?? 'Bot',
@@ -68,14 +162,28 @@ export class ConfirmationQueue {
       args: redact(args),
       reason,
       risk: reason,
+      turnId,
+      toolCallId,
       createdAt: now(),
-      resolve: null
+      expiresAt: now() + effectiveTimeout,
+      restored: false,
+      status: 'pending',
+      resolve: null,
+      waiters: [],
+      timer: null
     }
-    const promise = new Promise((resolve) => {
-      entry.resolve = resolve
-      this.pending.set(id, entry)
+    this.pending.set(id, entry)
+    this.durable?.createApproval({
+      id,
+      botId: entry.botId,
+      groupId,
+      tool,
+      args: entry.args,
+      reason,
+      turnId,
+      toolCallId,
+      timeoutMs: effectiveTimeout
     })
-    this.durable?.createApproval({ id, botId: entry.botId, groupId, tool, args: entry.args, reason, turnId, timeoutMs: effectiveTimeout })
     this.store.addAudit({
       kind: 'approval',
       turnId,
@@ -87,42 +195,37 @@ export class ConfirmationQueue {
       approvalId: id,
       result: 'pending'
     })
+    this.durable?.appendEvent({ type: 'approval.requested', turnId, approvalId: id, data: { tool, toolCallId, botId: entry.botId } })
     this.emit({ type: 'approval.requested', approval: this.publicEntry(entry) })
-    const timer = setTimeout(() => this.resolve(id, false, 'timeout'), effectiveTimeout)
-    timer.unref?.()
-    if (signal) {
-      const abort = () => this.resolve(id, false, 'aborted')
-      if (signal.aborted) abort()
-      else signal.addEventListener('abort', abort, { once: true })
-    }
-    const approved = await promise
-    clearTimeout(timer)
-    return approved
-  }
-
-  publicEntry(entry) {
-    const { resolve, ...rest } = entry
-    return rest
+    return this._wait(entry, signal)
   }
 
   resolve(id, approved, note = '') {
     const entry = this.pending.get(id)
-    if (!entry) return false
+    const durable = this.durable?.getApproval(id)
+    if (!entry && !durable) return false
+    if (entry?.timer) clearTimeout(entry.timer)
     this.pending.delete(id)
-    this.durable?.updateApproval(id, { status: approved ? 'approved' : 'denied', result: approved ? 'approved' : `denied${note ? `:${note}` : ''}`, resolvedAt: now() })
+    this.durable?.updateApproval(id, {
+      status: approved ? 'approved' : 'denied',
+      result: approved ? 'approved' : `denied${note ? `:${note}` : ''}`,
+      resolvedAt: now()
+    })
+    const source = entry ?? durable
     this.store.addAudit({
       kind: 'approval-result',
-      turnId: entry.turnId,
-      botId: entry.botId,
-      groupId: entry.groupId,
-      tool: entry.tool,
-      args: entry.args,
-      risk: entry.reason,
+      turnId: source?.turnId,
+      botId: source?.botId,
+      groupId: source?.groupId,
+      tool: source?.tool,
+      args: source?.args,
+      risk: source?.reason,
       approvalId: id,
       result: approved ? 'approved' : `denied${note ? `:${note}` : ''}`
     })
+    this.durable?.appendEvent({ type: 'approval.resolved', turnId: source?.turnId, approvalId: id, data: { approved: Boolean(approved), note } })
     this.emit({ type: 'approval.resolved', id, approved })
-    entry.resolve(Boolean(approved))
+    for (const resolve of entry?.waiters ?? []) resolve(Boolean(approved))
     return true
   }
 

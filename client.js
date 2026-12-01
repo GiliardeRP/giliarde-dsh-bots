@@ -314,6 +314,7 @@ window.__ModuleLoader__.load({
 .bots-modal{background:linear-gradient(180deg,#101725,#0b1018);border:1px solid var(--b-line);box-shadow:0 30px 90px rgba(0,0,0,.55)}
 .bots-runtime{padding:16px}
 .bots-runtimegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bots-runtimeevents{grid-column:1/-1;max-height:300px;overflow:auto}
 .bots-runtimecol{background:rgba(255,255,255,.025);border:1px solid var(--b-line2);border-radius:12px;padding:10px;min-width:0}
 .bots-runtimecol h3{margin:0 0 8px;font-size:12px;color:#dbe7f5}
 .bots-runtimeitem{border-top:1px solid var(--b-line2);padding:7px 0;min-width:0}.bots-runtimeitem:first-of-type{border-top:0}
@@ -2119,22 +2120,40 @@ window.__ModuleLoader__.load({
 
     function RuntimePage({ store }) {
       const state = useStore(store)
-      const [data, setData] = useState(state.runtime ?? { turns: [], jobs: [], approvals: [] })
+      const [data, setData] = useState({ ...(state.runtime ?? {}), turns: state.runtime?.turns ?? [], jobs: state.runtime?.jobs ?? [], approvals: state.runtime?.approvals ?? [], events: [] })
       const [busy, setBusy] = useState(false)
       async function refresh() {
         setBusy(true)
         try {
-          const response = await fetch('/bots-api/runtime', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+          const [response, eventResponse] = await Promise.all([
+            fetch('/bots-api/runtime', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
+            fetch('/bots-api/runtime/events?limit=200', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+          ])
           const json = await response.json()
-          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [] })
+          const eventJson = await eventResponse.json()
+          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [], events: eventJson.events ?? [] })
         } finally { setBusy(false) }
       }
       useEffect(() => { void refresh() }, [])
       const botName = (id) => state.bots.find((bot) => bot.id === id)?.name ?? id ?? '—'
+      async function resume(turn) {
+        const unsafe = turn.checkpoint?.phase === 'tool_in_flight'
+        if (unsafe && !window.confirm('A ferramenta pode ter tido efeito externo. Retomar mesmo assim?')) return
+        setBusy(true)
+        try {
+          await fetch(`/bots-api/runtime/turns/${encodeURIComponent(turn.id)}/resume`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', 'x-bots-client': '1' },
+            body: JSON.stringify({ force: unsafe })
+          })
+          await refresh()
+        } finally { setBusy(false) }
+      }
       return h('div', { className: 'bots-scroll bots-runtime' },
         h('div', { className: 'bots-lock' },
           h(IconTrace, { size: 18 }), h('strong', null, 'Runtime durável'),
-          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações`),
+          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações · ${(data.events ?? []).length} eventos`),
           h('div', { className: 'bots-spacer' }),
           h('button', { className: 'bots-btn sm', onClick: refresh, disabled: busy }, busy ? 'Atualizando…' : 'Atualizar')
         ),
@@ -2142,7 +2161,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Turnos'), data.turns.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum turno durável ainda.') : data.turns.map((turn) => h('div', { key: turn.id, className: 'bots-runtimeitem' },
             h('div', { className: 'bots-runtimetop' }, h('b', null, botName(turn.botId)), h('span', { className: cx('bots-chip', turn.status === 'completed' ? 'ok' : turn.status === 'failed' ? 'err' : 'warn') }, turn.status), h('span', { className: 'bots-hint' }, clock(turn.createdAt))),
             h('div', { className: 'bots-hint bots-mono' }, `${turn.id}${turn.parentTurnId ? ` · parent ${turn.parentTurnId}` : ''}`),
-            h('div', { className: 'bots-hint' }, `passo ${turn.step ?? 0}${turn.checkpoint ? ` · checkpoint ${turn.checkpoint.phase}` : ''}${turn.error ? ` · ${turn.error}` : ''}`)
+            h('div', { className: 'bots-hint' }, `passo ${turn.step ?? 0}${turn.checkpoint ? ` · checkpoint ${turn.checkpoint.phase}` : ''}${turn.error ? ` · ${turn.error}` : ''}`),
+            ['interrupted', 'failed'].includes(turn.status) ? h('button', { className: 'bots-btn sm', onClick: () => resume(turn), disabled: busy }, 'Retomar') : null
           ))),
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Jobs interbot'), data.jobs.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum job ainda.') : data.jobs.map((job) => h('div', { key: job.id, className: 'bots-runtimeitem' },
             h('div', { className: 'bots-runtimetop' }, h('b', null, `${job.fromName} → ${job.toName}`), h('span', { className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn') }, job.status)),
@@ -2152,9 +2172,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Aprovações'), data.approvals.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhuma aprovação registrada.') : data.approvals.map((approval) => h('div', { key: approval.id, className: 'bots-runtimeitem' },
             h('div', { className: 'bots-runtimetop' }, h('b', null, approval.tool), h('span', { className: cx('bots-chip', approval.status === 'approved' ? 'ok' : approval.status === 'denied' || approval.status === 'expired' ? 'err' : 'warn') }, approval.status)),
             h('div', { className: 'bots-hint' }, `${botName(approval.botId)}${approval.turnId ? ` · ${approval.turnId}` : ''}${approval.result ? ` · ${approval.result}` : ''}`)
-          )))
+          ))),
+          h('div', { className: 'bots-runtimecol bots-runtimeevents' }, h('h3', null, 'Eventos (reconstrução da execução)'),
+            h('div', { className: 'bots-hint' }, 'Mais recentes no fim. Inclui intenção/resultado de ferramenta, checkpoints, aprovações, jobs, retomadas e falhas.'),
+            (data.events ?? []).slice(-80).map((event) => h('div', { key: event.id, className: 'bots-runtimeitem' },
+              h('div', { className: 'bots-runtimetop' }, h('b', null, event.type), h('span', { className: 'bots-hint' }, clock(event.at))),
+              h('div', { className: 'bots-hint bots-mono' }, `${event.turnId ? `turn ${event.turnId}` : ''}${event.jobId ? ` · job ${event.jobId}` : ''}${event.approvalId ? ` · aprovação ${event.approvalId}` : ''}`),
+              h('div', { className: 'bots-hint' }, event.data?.error ?? event.data?.toolCallId ?? '')
+            )))
+          )
         )
-      )
     }
 
     function LibraryPanel({ messages, title }) {

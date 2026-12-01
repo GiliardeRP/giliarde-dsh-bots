@@ -88,6 +88,9 @@ export async function apply(ctx, rawConfig = {}) {
     timeoutMs: config.approvalTimeoutMs
   })
 
+  const restoredApprovals = confirmations.restore()
+  if (restoredApprovals > 0) ctx.logger?.info?.(`bots: ${restoredApprovals} aprovação(ões) restaurada(s)`)
+
   const runner = new BotRunner({
     ctx,
     store,

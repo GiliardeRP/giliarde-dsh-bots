@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { BotsStore, defaultBot, chatKeyForBot } from '../src/store.js'
+import { DurableRuntime } from '../src/durable.js'
+import { BotRunner } from '../src/agent-runner.js'
+
+async function setup() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-bots-stress-'))
+  const store = new BotsStore(root); await store.load()
+  const durable = new DurableRuntime(root); await durable.load()
+  return { root, store, durable }
+}
+function desktop() { return { withLock: async () => ({ release() {} }), touchLock() {}, releaseAll() {} } }
+function runner(store, durable, ctx, config = {}) {
+  return new BotRunner({ ctx, store, durable, desktop: desktop(), bus: { broadcast() {} }, config: { turnTimeoutMs: 10000, ...config }, confirmations: { request: async () => true, denyAll() {} }, logger: { info() {}, warn() {} } })
+}
+async function bot(store, name) {
+  const b = defaultBot({ name, computerUse: false, limits: { maxSteps: 20, maxTokensHour: 999999, maxTokensDay: 999999 }, turnTimeoutMs: 10000 })
+  store.upsertBot(b); return b
+}
+function echoCtx() {
+  return { llm: { async *stream(options) {
+    const text = String(options.messages?.[0]?.content?.[0]?.text ?? '')
+    await new Promise((resolve) => setTimeout(resolve, 4))
+    yield { type: 'block-end', block: { type: 'text', text: `ok:${text.slice(0, 40)}` } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } }, get() { return null } }
+}
+
+test('20 turnos simultâneos em 5 bots concluem uma vez e sem mistura', async () => {
+  const { root, store, durable } = await setup()
+  const bots = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((name) => bot(store, name)))
+  const r = runner(store, durable, echoCtx())
+  const jobs = []
+  for (const b of bots) {
+    for (let i = 0; i < 4; i += 1) jobs.push(r.runTurn(b, { prompt: `${b.name}-${i}`, chatKey: chatKeyForBot(b.id) }))
+  }
+  const results = await Promise.all(jobs)
+  assert.equal(new Set(results.map((result) => result.turnId)).size, 20)
+  assert.equal(durable.listTurns({ status: 'completed', limit: 100 }).length, 20)
+  assert.equal([...r.queues.values()].reduce((sum, queue) => sum + queue.length, 0), 0)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('jobs encadeados entre três bots mantêm IDs e resultados isolados', async () => {
+  const { root, store, durable } = await setup()
+  const a = await bot(store, 'A'); const b = await bot(store, 'B'); const c = await bot(store, 'C')
+  let calls = 0
+  const ctx = { llm: { async *stream() {
+    calls += 1
+    yield { type: 'block-end', block: { type: 'text', text: `reply-${calls}` } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const j1 = await r.sendInterbot(a, b, 'um', { wait: false, autoContinue: false })
+  const j2 = await r.sendInterbot(b, c, 'dois', { wait: false, autoContinue: false })
+  const [r1, r2] = await Promise.all([r.waitJob(j1.jobId), r.waitJob(j2.jobId)])
+  assert.equal(r1.status, 'completed'); assert.equal(r2.status, 'completed')
+  assert.ok(r1.result); assert.ok(r2.result)
+  assert.notEqual(r1.id, r2.id)
+  assert.equal(durable.listJobs({ status: 'completed', limit: 10 }).length, 2)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('falha de ferramenta não retenta e fica registrada nos eventos', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Falha')
+  const ctx = { llm: { async *stream(options) {
+    const messages = options.messages ?? []
+    if (messages.length <= 1) {
+      yield { type: 'block-end', block: { type: 'tool-call', id: 'fail-call', name: 'read', arguments: JSON.stringify({ path: '/definitely/not/here.txt' }) } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+    } else {
+      yield { type: 'block-end', block: { type: 'text', text: 'fim com erro de ferramenta' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const result = await r.runTurn(b, { prompt: 'falhe', chatKey: chatKeyForBot(b.id) })
+  assert.match(result.text, /erro/)
+  const events = durable.listEvents({ turnId: result.turnId, limit: 100 })
+  assert.ok(events.some((event) => event.type === 'tool.result' && event.data?.isError === true))
+  assert.equal(events.filter((event) => event.type === 'tool.intent' && event.data?.toolCallId === 'fail-call').length, 1)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('reinícios repetidos não recriam um turno já concluído', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Restart')
+  const r = runner(store, durable, echoCtx())
+  const result = await r.runTurn(b, { prompt: 'once', chatKey: chatKeyForBot(b.id) })
+  await durable.close()
+  for (let i = 0; i < 3; i += 1) {
+    const d = new DurableRuntime(root); await d.load(); d.markOrphans()
+    const r2 = runner(store, d, echoCtx()); await r2.recover()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(d.listTurns({ status: 'completed', limit: 10 }).length, 1)
+    assert.equal(d.listTurns({ limit: 10 }).length, 1)
+    await d.close()
+  }
+  assert.equal(durable.listEvents({ turnId: result.turnId, limit: 10 }).some((event) => event.type === 'turn.completed'), true)
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+test('continuação automática sobrevive a unload e conclui uma vez', async () => {
+  const { root, store, durable } = await setup()
+  const parent = await bot(store, 'Parent Crash')
+  const worker = await bot(store, 'Worker Crash')
+  let parentContinuationCalls = 0
+  let continuationStartedResolve
+  const continuationStarted = new Promise((resolve) => { continuationStartedResolve = resolve })
+  const ctx = {
+    llm: {
+      async *stream(options) {
+        const prompt = String(options.messages?.[0]?.content?.[0]?.text ?? '')
+        if (prompt.includes('CONTINUAÇÃO AUTOMÁTICA')) {
+          parentContinuationCalls += 1
+          if (parentContinuationCalls === 1) {
+            continuationStartedResolve()
+            await new Promise((resolve, reject) => {
+              options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+            })
+          }
+          yield { type: 'block-end', block: { type: 'text', text: `continuado-${parentContinuationCalls}` } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        } else if (prompt.includes('MENSAGEM DIRETA')) {
+          yield { type: 'block-end', block: { type: 'text', text: 'worker ok' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        } else {
+          yield { type: 'block-end', block: { type: 'text', text: 'parent ok' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      }
+    },
+    get() { return null }
+  }
+  const first = runner(store, durable, ctx)
+  const parentTurn = await first.runTurn(parent, { prompt: 'inicial', chatKey: chatKeyForBot(parent.id) })
+  const sent = await first.sendInterbot(parent, worker, 'delegar', { wait: false, parentTurnId: parentTurn.turnId })
+  await Promise.race([continuationStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+  await first.dispose()
+  const reloaded = new DurableRuntime(root); await reloaded.load(); reloaded.markOrphans()
+  const second = runner(store, reloaded, ctx)
+  await second.recover()
+  let job
+  for (let i = 0; i < 150; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    job = reloaded.getJob(sent.jobId)
+    if (job?.continuationStatus === 'completed' || job?.continuationStatus === 'failed') break
+  }
+  assert.equal(job.continuationStatus, 'completed')
+  const continuationMessages = store.getMessages(chatKeyForBot(parent.id), 50).filter((message) => message.meta?.jobId === sent.jobId && message.meta?.continuation)
+  assert.equal(continuationMessages.length, 1, 'a continuação deve aparecer uma única vez')
+  await reloaded.close()
+  await fs.rm(root, { recursive: true, force: true })
+})

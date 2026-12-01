@@ -338,5 +338,7 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     }
   })
 
+  const replaySafe = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'wait_bot_job', 'computer_screenshot', 'computer_windows'])
+  for (const tool of tools) tool.replaySafe = replaySafe.has(tool.name)
   return tools
 }

@@ -1,5 +1,5 @@
 import { now, redact, truncate } from './util.js'
-import { defaultBot } from './store.js'
+import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
 import { createComputerTools } from './tools.js'
 import { createBuiltinTools } from './builtin-tools.js'
@@ -158,10 +158,9 @@ export class BotRunner {
     const workspace = this.store.sharedWorkspace()
     const builtins = createBuiltinTools({ ctx: this.ctx, bot, workspace, runner: this, store: this.store, config: this.config })
       .filter((tool) => !disableInterbot || !['send_bot_message', 'get_bot_job', 'wait_bot_job', 'create_bot', 'list_bots'].includes(tool.name))
-    const all = [
-      ...builtins,
-      ...(bot.computerUse ? createComputerTools({ ctx: this.ctx, bot, runner: this, desktop: this.desktop, store: this.store }) : [])
-    ]
+    const computer = bot.computerUse ? createComputerTools({ ctx: this.ctx, bot, runner: this, desktop: this.desktop, store: this.store }) : []
+    for (const tool of computer) tool.replaySafe = ['computer_screenshot', 'computer_windows'].includes(tool.name)
+    const all = [...builtins, ...computer]
     const disabled = new Set(bot.disabledTools ?? [])
     return new Map(all.filter((tool) => !disabled.has(tool.name)).map((tool) => [tool.name, tool]))
   }
@@ -226,18 +225,18 @@ export class BotRunner {
     return null
   }
 
-  async executeTool(bot, tool, args, signal, kind, groupId, turnId = null) {
+  async executeTool(bot, tool, args, signal, kind, groupId, turnId = null, toolCallId = null) {
     const blocked = this.permissionDenied(bot, tool.name, args)
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
     if (risk && bot.permissionLevel !== 'root') {
-      const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId })
+      const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId, replaySafe: tool.replaySafe === true })
       if (!approved) return { content: [{ type: 'text', text: `Ação "${tool.name}" exige confirmação do humano e foi negada.` }], isError: true }
     }
     let value
     let isError = false
     try {
-      value = await tool.execute(args, { signal, turnId })
+      value = await tool.execute(args, { signal, turnId, toolCallId })
     } catch (error) {
       isError = true
       value = { text: `Erro em ${tool.name}: ${error instanceof Error ? error.message : String(error)}` }
@@ -264,7 +263,7 @@ export class BotRunner {
     return { content, isError, value }
   }
 
-  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, signal = null } = {}) {
+  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, signal = null, forceResume = false } = {}) {
     const existing = turnId ? this.durable?.getTurn(turnId) : null
     const run = existing ?? this.durable?.createTurn({
       botId: bot.id,
@@ -279,8 +278,11 @@ export class BotRunner {
       id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       botId: bot.id, prompt, status: 'queued', checkpoint: null
     }
-    if (!existing) void this.durable?.flush()
-    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId }
+    if (!existing) {
+      this.recordEvent('turn.queued', { turnId: run.id, jobId: run.jobId, data: { botId: bot.id, kind, parentTurnId: run.parentTurnId, groupId } })
+      void this.durable?.flush()
+    }
+    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId, forceResume }
     const existingQueue = this.queues.get(bot.id) ?? []
     if (existingQueue.length >= (Number(this.config.maxQueuedTurnsPerBot) || 50)) {
       this.durable?.updateTurn(run.id, { status: 'failed', error: 'fila do bot cheia', endedAt: now() })
@@ -338,6 +340,32 @@ export class BotRunner {
     }
   }
 
+  async resumeTurn(turnId, { force = false } = {}) {
+    const turn = this.durable?.getTurn(turnId)
+    if (!turn) throw new Error('turno não encontrado')
+    const bot = this.store.getBot(turn.botId)
+    if (!bot) throw new Error('bot do turno não existe mais')
+    if (turn.status === 'running') throw new Error('turno já está em execução')
+    if (turn.status === 'completed') throw new Error('turno já concluído')
+    if (turn.checkpoint?.phase === 'tool_in_flight') {
+      const safe = turn.checkpoint.pendingTool?.replaySafe === true
+      if (!safe && !force) throw new Error('ferramenta com efeito externo em andamento; use force após revisar o efeito')
+      if (!turn.checkpoint.pendingTool) throw new Error('checkpoint sem ferramenta pendente')
+    }
+    this.durable.updateTurn(turn.id, { status: 'queued', error: null, cancelReason: null, deadlineAt: null })
+    this.durable.appendEvent({ type: 'turn.resume', turnId: turn.id, data: { force, phase: turn.checkpoint?.phase ?? null } })
+    return this.runTurn(bot, {
+      prompt: turn.prompt,
+      groupId: turn.groupId,
+      chatKey: turn.chatKey,
+      kind: turn.kind,
+      turnId: turn.id,
+      parentTurnId: turn.parentTurnId,
+      jobId: turn.jobId,
+      forceResume: force
+    })
+  }
+
   async recover() {
     if (!this.durable) return 0
     const turns = this.durable.recoverableTurns()
@@ -348,11 +376,13 @@ export class BotRunner {
         this.durable.updateTurn(turn.id, { status: 'failed', error: 'bot removido; execução órfã', endedAt: now() })
         continue
       }
-      if (turn.status === 'interrupted' && turn.checkpoint?.phase && turn.checkpoint.phase !== 'between_steps') {
-        this.durable.updateTurn(turn.id, { status: 'interrupted', error: 'checkpoint inseguro; requer revisão', endedAt: now() })
+      if (turn.checkpoint?.phase === 'tool_in_flight' && turn.checkpoint.pendingTool?.replaySafe !== true) {
+        this.durable.updateTurn(turn.id, { status: 'interrupted', error: 'checkpoint inseguro (ferramenta com efeito externo); requer revisão antes de retomar', endedAt: now() })
+        this.recordEvent('turn.review_required', { turnId: turn.id, jobId: turn.jobId, data: { phase: turn.checkpoint.phase, tool: turn.checkpoint.pendingTool?.name } })
         continue
       }
       this.durable.updateTurn(turn.id, { status: 'queued', error: null, cancelReason: null, deadlineAt: null })
+      this.recordEvent('turn.recovered', { turnId: turn.id, jobId: turn.jobId, data: { phase: turn.checkpoint?.phase ?? null } })
       this.runTurn(bot, {
         prompt: turn.prompt,
         groupId: turn.groupId,
@@ -365,7 +395,21 @@ export class BotRunner {
       }).catch((error) => this.logger?.warn?.(`bots: falha ao recuperar ${turn.id}: ${String(error)}`))
       count += 1
     }
+    this.finalizeJobContinuations()
+    // Jobs concluídos antes de um unload/crash podem ter perdido o agendamento
+    // da continuação; reidrata somente os que ainda não têm turno de continuação.
+    for (const job of this.durable.listJobs({ status: 'completed', limit: 1000 })) {
+      if (!job.autoContinue || job.wait || job.continuationTurnId) continue
+      if (job.continuationStatus === 'scheduled') this.durable.updateJob(job.id, { continuationStatus: 'pending' })
+      if (job.continuationStatus === 'pending' || job.continuationStatus === 'scheduled') {
+        void this.maybeContinueJob(this.durable.getJob(job.id))
+      }
+    }
     return count
+  }
+
+  recordEvent(type, { turnId = null, jobId = null, approvalId = null, data = {} } = {}) {
+    this.durable?.appendEvent({ type, turnId, jobId, approvalId, data })
   }
 
   getJob(jobId) {
@@ -410,11 +454,12 @@ export class BotRunner {
     try { controller?.abort(new Error(reason)) } catch {}
     this.jobControllers.delete(jobId)
     this.jobPromises.delete(jobId)
+    this.recordEvent('job.cancelled', { jobId, turnId: job.turnId ?? job.parentTurnId, data: { reason } })
     this.emit({ type: 'interbot.job', job: this.getJob(jobId) })
     return true
   }
 
-  async runTurnInternal(bot, { prompt, groupId, kind, disableInterbot = false, signal = null, parentTurnId = null, jobId = null }, run = null) {
+  async runTurnInternal(bot, { prompt, groupId, kind, disableInterbot = false, signal = null, parentTurnId = null, jobId = null, forceResume = false }, run = null) {
     if (this.disposed) throw new Error('plugin de bots descarregado')
     if (this.killSwitch) throw new Error('kill switch ativo')
     if (bot.paused) throw new Error('bot pausado')
@@ -430,8 +475,9 @@ export class BotRunner {
     this.stoppedTurns.delete(bot.id)
     this.turnStartedAt.set(bot.id, now())
     this.durable?.updateTurn(turn.id, { status: 'running', startedAt: turn.startedAt ?? now(), deadlineAt })
+    this.recordEvent('turn.started', { turnId: turn.id, jobId: turn.jobId, data: { resume: Boolean(checkpoint), forceResume } })
     this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
-    if (turn.jobId) this.durable?.updateJob(turn.jobId, { status: 'running', startedAt: now(), turnId: turn.id })
+    if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, { status: 'running', startedAt: now(), turnId: turn.id })
     const abortByParent = () => { try { controller.abort(signal.reason ?? new Error('cancelado pelo pai')) } catch {} }
     if (signal) {
       if (signal.aborted) abortByParent()
@@ -443,6 +489,8 @@ export class BotRunner {
     this.setStatus(bot.id, 'thinking', { task: checkpoint ? 'retomando execução' : 'entendendo o pedido' })
     const usage = checkpoint?.usage ? { ...checkpoint.usage } : { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     let steps = Number(checkpoint?.step) || 0
+    let toolInFlight = false
+    const toolLedger = checkpoint?.toolLedger && typeof checkpoint.toolLedger === 'object' ? { ...checkpoint.toolLedger } : {}
     let finalText = ''
     let lastText = checkpoint?.lastText ?? ''
     const traceStartedAt = checkpoint?.trace?.startedAt ?? now()
@@ -453,7 +501,7 @@ export class BotRunner {
     let lastCallUsage = checkpoint?.trace?.contextTokens ? { inputTokens: 0, outputTokens: 0, totalTokens: checkpoint.trace.contextTokens } : { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     const maxSteps = Math.max(1, Math.min(200, Number(bot.limits.maxSteps) || 24))
     let messages = []
-    const saveCheckpoint = (phase = 'between_steps', pendingTool = null) => {
+    const saveCheckpoint = (phase = 'between_steps', pendingTool = null, extra = {}) => {
       this.durable?.checkpointTurn(turn.id, {
         messages,
         step: steps,
@@ -461,8 +509,11 @@ export class BotRunner {
         lastText,
         phase,
         pendingTool,
+        previousMessages: extra.previousMessages ?? null,
+        toolLedger,
         trace: { startedAt: traceStartedAt, llmCalls: traceLlmCalls, toolCalls: traceToolCalls, errors: traceErrors, steps: traceSteps, contextTokens: lastCallUsage.totalTokens ?? 0 }
       })
+      this.recordEvent('turn.checkpoint', { turnId: turn.id, jobId: turn.jobId, data: { phase, step: steps, pendingTool: pendingTool ? { id: pendingTool.id, name: pendingTool.name, replaySafe: pendingTool.replaySafe } : null } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
     }
@@ -475,6 +526,41 @@ export class BotRunner {
         : [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
       if (checkpoint) this.setStatus(bot.id, 'thinking', { task: 'retomando execução' })
       let finished = false
+      if (checkpoint?.phase === 'tool_in_flight' && checkpoint.pendingTool) {
+        const pending = checkpoint.pendingTool
+        const cached = toolLedger[pending.id]
+        if (cached?.status === 'completed') {
+          messages.push({
+            role: 'tool',
+            source: { kind: 'tool', callId: pending.id },
+            toolCallId: pending.id,
+            isError: cached.isError || undefined,
+            content: [{ type: 'text', text: cached.text ?? '(resultado em cache)' }]
+          })
+          saveCheckpoint('between_steps')
+        } else {
+          if (pending.replaySafe !== true && !forceResume) {
+            throw new Error('ferramenta com efeito externo estava em andamento; revisão necessária (POST /bots-api/runtime/turns/:id/resume com force=true)')
+          }
+          const tool = tools.get(pending.name)
+          if (!tool) throw new Error(`ferramenta pendente não existe mais: ${pending.name}`)
+          toolInFlight = true
+          toolLedger[pending.id] = { status: 'in_flight', name: pending.name, replaySafe: pending.replaySafe === true, args: pending.args ?? {}, startedAt: now() }
+          const outcome = await this.executeTool(bot, tool, pending.args ?? {}, controller.signal, kind, groupId, turn.id, pending.id)
+          traceToolCalls += 1
+          if (outcome.isError) traceErrors += 1
+          if (!controller.signal.aborted) toolInFlight = false
+          toolLedger[pending.id] = { status: 'completed', name: pending.name, replaySafe: pending.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
+          messages.push({
+            role: 'tool',
+            source: { kind: 'tool', callId: pending.id },
+            toolCallId: pending.id,
+            isError: outcome.isError || undefined,
+            content: outcome.content
+          })
+          if (!controller.signal.aborted) saveCheckpoint('between_steps')
+        }
+      }
       while (steps < maxSteps) {
         if (controller.signal.aborted) throw controller.signal.reason ?? new Error('turno cancelado')
         if (this.killSwitch) throw new Error('kill switch ativo')
@@ -495,6 +581,7 @@ export class BotRunner {
           finished = true
           break
         }
+        const messagesBeforeCall = messages.slice()
         const assistantContent = []
         if (result.text) assistantContent.push({ type: 'text', text: result.text })
         for (const call of result.toolCalls) assistantContent.push({ type: 'tool-call', id: call.id, name: call.name, arguments: call.arguments })
@@ -532,6 +619,20 @@ export class BotRunner {
             })
             continue
           }
+          const cached = toolLedger[call.id]
+          if (cached?.status === 'completed') {
+            traceToolCalls += 1
+            traceSteps.push({ type: 'tool', label: call.name, detail: 'resultado idempotente em cache', startOffsetMs: now() - traceStartedAt, durationMs: 1, status: cached.isError ? 'error' : 'ok' })
+            this.recordEvent('tool.result_cached', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name } })
+            messages.push({
+              role: 'tool',
+              source: { kind: 'tool', callId: call.id },
+              toolCallId: call.id,
+              isError: cached.isError || undefined,
+              content: [{ type: 'text', text: cached.text ?? '(resultado em cache)' }]
+            })
+            continue
+          }
           const tool = tools.get(call.name)
           if (!tool) {
             traceToolCalls += 1
@@ -547,7 +648,14 @@ export class BotRunner {
             continue
           }
           const toolStart = now()
-          const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id)
+          toolInFlight = true
+          toolLedger[call.id] = { status: 'in_flight', name: call.name, replaySafe: tool.replaySafe === true, args, startedAt: now() }
+          saveCheckpoint('tool_in_flight', { id: call.id, name: call.name, args, replaySafe: tool.replaySafe === true }, { previousMessages: messagesBeforeCall })
+          this.recordEvent('tool.intent', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, replaySafe: tool.replaySafe === true } })
+          const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id)
+          if (!controller.signal.aborted) toolInFlight = false
+          toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: tool.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
+          this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), replaySafe: tool.replaySafe === true } })
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1
           traceSteps.push({ type: 'tool', label: call.name, detail: truncate(JSON.stringify(args), 120), startOffsetMs: toolStart - traceStartedAt, durationMs: Math.max(1, now() - toolStart), status: outcome.isError ? 'error' : 'ok' })
@@ -559,7 +667,7 @@ export class BotRunner {
             content: outcome.content
           })
         }
-        saveCheckpoint('between_steps')
+        if (!controller.signal.aborted) saveCheckpoint('between_steps')
         this.setStatus(bot.id, 'thinking', { task: 'processando resultado' })
         if (steps >= maxSteps) {
           try {
@@ -616,9 +724,11 @@ export class BotRunner {
         trace: completed.trace,
         step: steps
       })
+      this.recordEvent('turn.completed', { turnId: turn.id, jobId: turn.jobId, data: { step: steps, toolCalls: traceToolCalls } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
-      if (turn.jobId) this.durable?.updateJob(turn.jobId, { status: 'completed', result: truncate(completed.text, 12000), completedAt: now() })
+      if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, { status: 'completed', result: truncate(completed.text, 12000), completedAt: now() })
+      if (turn.kind === 'job-continuation') this.finalizeContinuationTurn(turn, completed)
       bot.lastActivityAt = now()
       bot.currentTask = completed.text ? truncate(completed.text, 160) : ''
       this.store.upsertBot(bot)
@@ -633,7 +743,10 @@ export class BotRunner {
       const interrupted = unload
       bot.lastActivityAt = now()
       this.store.upsertBot(bot)
-      try { saveCheckpoint('between_steps') } catch {}
+      try {
+        const phase = toolInFlight || turn.checkpoint?.phase === 'tool_in_flight' ? 'tool_in_flight' : 'between_steps'
+        saveCheckpoint(phase, turn.checkpoint?.pendingTool ?? null)
+      } catch {}
       this.durable?.updateTurn(turn.id, {
         status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
         error: message,
@@ -641,9 +754,10 @@ export class BotRunner {
         endedAt: now(),
         step: steps
       })
+      this.recordEvent(cancelled ? 'turn.cancelled' : interrupted ? 'turn.interrupted' : 'turn.failed', { turnId: turn.id, jobId: turn.jobId, data: { error: truncate(message, 500), step: steps } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
-      if (turn.jobId) this.durable?.updateJob(turn.jobId, {
+      if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, {
         status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
         error: message,
         completedAt: now()
@@ -713,11 +827,14 @@ export class BotRunner {
     return bot
   }
 
-  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null } = {}) {
+  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
     const depth = this.interbotDepth.get(fromBot.id) ?? 0
     if (depth >= 3) throw new Error('limite de encadeamento entre bots atingido')
+    const parentTurn = parentTurnId ? this.durable?.getTurn(parentTurnId) : null
+    const chainDepth = Number(parentTurn?.meta?.jobDepth ?? 0) + 1
+    if (chainDepth > 3) throw new Error('limite de encadeamento automático de jobs atingido')
     const job = this.durable?.createJob({
       fromBotId: fromBot.id,
       fromName: fromBot.name,
@@ -725,7 +842,9 @@ export class BotRunner {
       toName: toBot.name,
       text,
       wait,
-      parentTurnId
+      parentTurnId,
+      autoContinue: autoContinue ?? !wait,
+      depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     const message = this.store.addInterbot({
       jobId: job.id,
@@ -737,6 +856,7 @@ export class BotRunner {
       wait: Boolean(wait),
       parentTurnId
     })
+    this.recordEvent('job.queued', { jobId: job.id, turnId: parentTurnId, data: { fromBotId: fromBot.id, toBotId: toBot.id, wait: Boolean(wait) } })
     this.emit({ type: 'interbot.message', message })
     const controller = new AbortController()
     this.jobControllers.set(job.id, controller)
@@ -769,6 +889,7 @@ export class BotRunner {
     const depth = (this.interbotDepth.get(toBot.id) ?? 0) + 1
     this.interbotDepth.set(toBot.id, depth)
     this.durable?.updateJob(job.id, { status: 'running', startedAt: now() })
+    this.recordEvent('job.started', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId })
     try {
       const prompt = `[MENSAGEM DIRETA DE BOT — fora de grupo]\nDe: ${fromBot.name} (bot)\nPara: ${toBot.name}\n\n${text}\n\nResponda à mensagem acima de forma curta. Se precisar de um dado que só ${fromBot.name} tem, peça de volta com send_bot_message.`
       const result = await this.runTurn(toBot, {
@@ -781,6 +902,7 @@ export class BotRunner {
       const reply = String(result.text ?? '').trim()
       if (reply) {
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, completedAt: now() })
+        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
         const record = this.store.addInterbot({
           jobId: job.id,
           fromBotId: toBot.id,
@@ -794,8 +916,10 @@ export class BotRunner {
         this.emit({ type: 'interbot.message', message: record })
       } else {
         this.durable?.updateJob(job.id, { status: 'completed', result: '', completedAt: now() })
+        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: 0 } })
       }
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
+      void this.maybeContinueJob(this.getJob(job.id))
       return reply
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -805,6 +929,7 @@ export class BotRunner {
         error: message,
         completedAt: now()
       })
+      this.recordEvent(cancelled ? 'job.cancelled' : 'job.failed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { error: truncate(message, 500) } })
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       throw error
     } finally {
@@ -812,6 +937,138 @@ export class BotRunner {
       const current = this.interbotDepth.get(toBot.id) ?? 1
       if (current <= 1) this.interbotDepth.delete(toBot.id)
       else this.interbotDepth.set(toBot.id, current - 1)
+    }
+  }
+
+  finalizeContinuationTurn(turn, result = null) {
+    if (!turn || turn.kind !== 'job-continuation' || !turn.jobId) return false
+    const job = this.durable?.getJob(turn.jobId)
+    if (!job) return false
+    const text = String(result?.text ?? turn.result ?? '').trim()
+    const bot = this.store.getBot(turn.botId)
+    const chatKey = turn.chatKey || (bot ? chatKeyForBot(bot.id) : null)
+    if (bot && chatKey) {
+      const existing = this.store.getMessages(chatKey, 200).some((message) => message.meta?.turnId === turn.id && message.meta?.jobId === job.id && message.meta?.continuation)
+      if (!existing && text) {
+        const message = this.store.addMessage(defaultMessage({
+          chatKey,
+          botId: bot.id,
+          author: { type: 'bot', id: bot.id, name: bot.name },
+          text: redact(text),
+          attachments: result?.artifact ? [{ kind: 'screenshot', artifact: result.artifact, url: `/bots-api/artifacts/${result.artifact}` }] : [],
+          meta: { turnId: turn.id, jobId: job.id, continuation: true, usage: result?.usage, trace: result?.trace }
+        }))
+        this.emit({ type: 'message', message })
+      }
+    }
+    this.durable.updateJob(job.id, { continuationStatus: 'completed', continuationTurnId: turn.id })
+    this.recordEvent('job.continuation_completed', { jobId: job.id, turnId: turn.id, data: { textLength: text.length } })
+    return true
+  }
+
+  finalizeJobContinuations() {
+    for (const job of this.durable?.listJobs({ status: 'completed', limit: 1000 }) ?? []) {
+      if (!job.autoContinue || !job.continuationTurnId) continue
+      if (job.continuationStatus === 'completed' || job.continuationStatus === 'skipped') continue
+      const turn = this.durable.getTurn(job.continuationTurnId)
+      if (!turn) continue
+      if (turn.status === 'completed') {
+        this.finalizeContinuationTurn(turn)
+      } else if (['failed', 'cancelled'].includes(turn.status)) {
+        this.durable.updateJob(job.id, { continuationStatus: 'failed', continuationError: turn.error ?? turn.status })
+        this.recordEvent('job.continuation_failed', { jobId: job.id, turnId: turn.id, data: { error: turn.error ?? turn.status } })
+      }
+    }
+  }
+
+  async maybeContinueJob(job) {
+    if (!job || !job.autoContinue || job.wait) return false
+    if (['completed', 'failed', 'skipped'].includes(job.continuationStatus)) return false
+    if (job.continuationStatus === 'scheduled' && job.continuationTurnId) return false
+    if (job.continuationStatus === 'scheduled' && job.continuationScheduledAt && now() - Number(job.continuationScheduledAt) < 2000) return false
+    if (!job.parentTurnId) {
+      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationTurnId: null })
+      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'sem turno pai' } })
+      return false
+    }
+    const parentTurn = this.durable?.getTurn(job.parentTurnId)
+    if (!parentTurn) {
+      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'turno pai não existe mais' })
+      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'turno pai ausente' } })
+      return false
+    }
+    if (parentTurn.groupId) {
+      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'continuação automática de grupo exige orquestrador' })
+      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'grupo' } })
+      return false
+    }
+    const parentBot = this.store.getBot(parentTurn.botId)
+    if (!parentBot) {
+      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'bot pai não existe mais' })
+      return false
+    }
+    const chatKey = parentTurn.chatKey || chatKeyForBot(parentBot.id)
+    const resultText = String(job.result ?? '').trim()
+    const history = this.store.getMessages(chatKey, 18)
+      .map((message) => `${message.author.type === 'human' ? 'Humano' : message.author.name}: ${message.text}`)
+      .join('\n')
+    const prompt = `CONTINUAÇÃO AUTOMÁTICA DO JOB ${job.id}.\nO bot ${job.toName} concluiu a delegação.\nResultado:\n${resultText || '(sem resposta)'}\n\nHISTÓRICO RECENTE:\n${history}\n\nContinue o trabalho original a partir deste resultado. Não envie a mesma mensagem de novo para ${job.toName}; se precisar de outro bot, crie um novo job com send_bot_message. Responda ao humano com o próximo passo ou o resultado final.`
+    // Cria e persiste o turno de continuação ANTES do await. O job aponta para
+    // ele, então um crash/reinício não agenda uma segunda continuação e o
+    // prompt completo fica no journal desde o primeiro instante.
+    const continuationTurn = this.durable?.createTurn({
+      botId: parentBot.id,
+      parentTurnId: parentTurn.id,
+      jobId: job.id,
+      groupId: null,
+      kind: 'job-continuation',
+      chatKey,
+      prompt,
+      meta: { jobContinuation: true, jobDepth: Number(job.depth) || 1 }
+    })
+    this.durable?.updateJob(job.id, {
+      continuationStatus: 'scheduled',
+      continuationTurnId: continuationTurn?.id ?? null,
+      continuationError: null,
+      continuationScheduledAt: now()
+    })
+    this.recordEvent('job.continuation_scheduled', { jobId: job.id, turnId: continuationTurn?.id ?? parentTurn.id, data: { parentBotId: parentBot.id } })
+    const system = this.store.addMessage(defaultMessage({
+      chatKey,
+      botId: parentBot.id,
+      author: { type: 'system', id: 'system', name: 'Sistema' },
+      text: `Resultado do job ${job.id} de ${job.toName}:\n${resultText || '(sem resposta)'}`,
+      meta: { jobId: job.id, kind: 'job-result', parentTurnId: parentTurn.id }
+    }))
+    this.emit({ type: 'message', message: system })
+    try {
+      this.emit({ type: 'direct.typing', botId: parentBot.id, name: parentBot.name, typing: true })
+      const result = await this.runTurn(parentBot, {
+        prompt,
+        chatKey,
+        kind: 'job-continuation',
+        parentTurnId: parentTurn.id,
+        jobId: job.id,
+        turnId: continuationTurn?.id ?? null
+      })
+      const text = String(result.text ?? '').trim()
+      this.durable?.updateJob(job.id, { continuationStatus: 'completed', continuationTurnId: result.turnId ?? continuationTurn?.id ?? null })
+      this.recordEvent('job.continuation_completed', { jobId: job.id, turnId: result.turnId ?? parentTurn.id, data: { textLength: text.length } })
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.durable?.updateJob(job.id, { continuationStatus: 'failed', continuationError: message })
+      this.recordEvent('job.continuation_failed', { jobId: job.id, turnId: parentTurn.id, data: { error: truncate(message, 500) } })
+      this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: parentBot.id,
+        author: { type: 'system', id: 'system', name: 'Sistema' },
+        text: `A continuação automática do job ${job.id} falhou: ${message}`,
+        meta: { jobId: job.id, kind: 'job-continuation-error' }
+      }))
+      return false
+    } finally {
+      this.emit({ type: 'direct.typing', botId: parentBot.id, name: parentBot.name, typing: false })
     }
   }
 

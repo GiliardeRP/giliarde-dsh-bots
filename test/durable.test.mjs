@@ -372,3 +372,139 @@ test('fila por bot tem limite explícito e não cresce sem controle', async () =
   await durable.close()
   await fs.rm(root, { recursive: true, force: true })
 })
+
+test('interrupção durante ferramenta não auto-retoma efeito incerto', async () => {
+  const { root, store, durable } = await setup()
+  const bot = await addBot(store, { name: 'Tool In Flight' })
+  const ctx = {
+    llm: {
+      async *stream() {
+        yield { type: 'block-end', block: { type: 'tool-call', id: 'slow-1', name: 'bash', arguments: JSON.stringify({ command: 'sleep 10' }) } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      }
+    },
+    get() { return null }
+  }
+  const first = makeRunner({ store, durable, ctx })
+  const running = first.runTurn(bot, { prompt: 'leva tempo', chatKey: chatKeyForBot(bot.id) }).catch((error) => error)
+  for (let i = 0; i < 100; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const current = durable.listTurns({ botId: bot.id, limit: 1 })[0]
+    if (current?.checkpoint?.phase === 'tool_in_flight') break
+  }
+  await first.dispose()
+  await running
+  const reloaded = new DurableRuntime(root)
+  await reloaded.load()
+  reloaded.markOrphans()
+  const second = makeRunner({ store, durable: reloaded, ctx })
+  await second.recover()
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  const turns = reloaded.listTurns({ botId: bot.id, limit: 5 })
+  const turn = turns[0]
+  assert.equal(turn.status, 'interrupted')
+  assert.match(turn.error ?? '', /inseguro|revis/i)
+  await reloaded.close()
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+test('mesmo toolCallId não executa efeito duas vezes', async () => {
+  const { root, store, durable } = await setup()
+  const bot = await addBot(store, { name: 'Idempotent' })
+  const calls = [
+    { type: 'block-end', block: { type: 'tool-call', id: 'same-call', name: 'bash', arguments: JSON.stringify({ command: 'printf x' }) } },
+    { type: 'block-end', block: { type: 'tool-call', id: 'same-call', name: 'bash', arguments: JSON.stringify({ command: 'printf x' }) } }
+  ]
+  let modelCalls = 0
+  const ctx = {
+    llm: {
+      async *stream() {
+        modelCalls += 1
+        if (modelCalls === 1) {
+          for (const call of calls) yield call
+          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        } else {
+          yield { type: 'block-end', block: { type: 'text', text: 'ok' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      }
+    },
+    get() { return null }
+  }
+  const runner = makeRunner({ store, durable, ctx })
+  const result = await runner.runTurn(bot, { prompt: 'idempotência', chatKey: chatKeyForBot(bot.id) })
+  assert.equal(result.text, 'ok')
+  const turn = durable.getTurn(result.turnId)
+  const toolEvents = durable.listEvents({ turnId: turn.id, limit: 100 }).filter((event) => event.type === 'tool.result')
+  assert.equal(toolEvents.length, 1, 'a segunda chamada com o mesmo callId deve usar cache')
+  await durable.close()
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+test('aprovação pendente é restaurada e reutilizada sem duplicar pedido', async () => {
+  const { root, store, durable } = await setup()
+  const bot = await addBot(store, { name: 'Approval Resume' })
+  const first = new ConfirmationQueue({ store, durable, emit() {}, logger: { warn() {} }, timeoutMs: 5000 })
+  const pending = first.request({ bot, tool: 'bash', args: {}, reason: 'system_config', turnId: 'turn-approval-resume', toolCallId: 'call-approval' })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const approvalId = durable.listApprovals({ limit: 1 })[0].id
+  await durable.close()
+  const reloaded = new DurableRuntime(root)
+  await reloaded.load()
+  const second = new ConfirmationQueue({ store, durable: reloaded, emit() {}, logger: { warn() {} }, timeoutMs: 5000 })
+  assert.equal(second.restore(), 1)
+  assert.equal(second.list().length, 1)
+  second.resolve(approvalId, true)
+  assert.equal(reloaded.listApprovals({ limit: 10 }).length, 1, 'não pode criar uma segunda aprovação')
+  assert.equal(reloaded.getApproval(approvalId).status, 'approved')
+  // O turno retomado reutiliza a aprovação já concedida.
+  assert.equal(await second.request({ bot, tool: 'bash', args: {}, reason: 'system_config', turnId: 'turn-approval-resume', toolCallId: 'call-approval' }), true)
+  assert.equal(reloaded.listApprovals({ limit: 10 }).length, 1)
+  first.resolve(approvalId, true)
+  assert.equal(await pending, true)
+  await reloaded.close()
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+test('conclusão de job retoma automaticamente o bot que delegou', async () => {
+  const { root, store, durable } = await setup()
+  const parent = await addBot(store, { name: 'Parent' })
+  const worker = await addBot(store, { name: 'Worker' })
+  let parentCalls = 0
+  const ctx = {
+    llm: {
+      async *stream(options) {
+        const prompt = String(options.messages?.[0]?.content?.[0]?.text ?? '')
+        if (prompt.includes('CONTINUAÇÃO AUTOMÁTICA')) {
+          yield { type: 'block-end', block: { type: 'text', text: 'continuado' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        } else if (prompt.includes('MENSAGEM DIRETA')) {
+          yield { type: 'block-end', block: { type: 'text', text: 'resposta do worker' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        } else {
+          parentCalls += 1
+          yield { type: 'block-end', block: { type: 'text', text: 'pai inicial' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      }
+    },
+    get() { return null }
+  }
+  const runner = makeRunner({ store, durable, ctx })
+  const parentTurn = await runner.runTurn(parent, { prompt: 'trabalho inicial', chatKey: chatKeyForBot(parent.id) })
+  const sent = await runner.sendInterbot(parent, worker, 'faça a parte', { wait: false, parentTurnId: parentTurn.turnId })
+  assert.ok(sent.jobId)
+  let job
+  for (let i = 0; i < 100; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    job = durable.getJob(sent.jobId)
+    if (job?.continuationStatus === 'completed' || job?.continuationStatus === 'failed') break
+  }
+  assert.equal(job.continuationStatus, 'completed')
+  assert.ok(job.continuationTurnId)
+  const parentMessages = store.getMessages(chatKeyForBot(parent.id), 20)
+  assert.ok(parentMessages.some((message) => /continuado/.test(message.text)), 'mensagem de continuação deve aparecer no chat pai')
+  assert.ok(durable.listEvents({ jobId: sent.jobId, limit: 100 }).some((event) => event.type === 'job.continuation_completed'))
+  await durable.close()
+  await fs.rm(root, { recursive: true, force: true })
+})

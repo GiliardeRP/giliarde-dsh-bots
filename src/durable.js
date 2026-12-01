@@ -7,7 +7,7 @@ const MAX_MESSAGES = 80
 const MAX_TEXT = 12000
 
 function emptyState() {
-  return { version: VERSION, updatedAt: now(), turns: {}, jobs: {}, approvals: {} }
+  return { version: VERSION, updatedAt: now(), turns: {}, jobs: {}, approvals: {}, events: [] }
 }
 
 function clean(value) {
@@ -61,7 +61,8 @@ export class DurableRuntime {
         ...stored,
         turns: stored.turns ?? {},
         jobs: stored.jobs ?? {},
-        approvals: stored.approvals ?? {}
+        approvals: stored.approvals ?? {},
+        events: Array.isArray(stored.events) ? stored.events : []
       }
     }
     this.loaded = true
@@ -106,13 +107,30 @@ export class DurableRuntime {
       .filter((job) => ['completed', 'failed', 'cancelled'].includes(job.status))
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     for (const job of jobs.slice(1000)) delete this.state.jobs[job.id]
-    for (const approval of Object.values(this.state.approvals)) {
-      if (approval.status === 'pending' && approval.expiresAt && approval.expiresAt < now()) {
-        approval.status = 'expired'
-        approval.resolvedAt = now()
-        approval.result = 'expired'
-      }
-    }
+  }
+
+  appendEvent(event) {
+    const entry = clean({
+      id: uid('evt'),
+      at: now(),
+      type: 'event',
+      turnId: null,
+      jobId: null,
+      approvalId: null,
+      data: {},
+      ...event
+    })
+    this.state.events.push(entry)
+    if (this.state.events.length > 5000) this.state.events.splice(0, this.state.events.length - 5000)
+    this.scheduleSave()
+    return entry
+  }
+
+  listEvents({ turnId = null, jobId = null, limit = 500 } = {}) {
+    let events = this.state.events
+    if (turnId) events = events.filter((event) => event.turnId === turnId)
+    if (jobId) events = events.filter((event) => event.jobId === jobId)
+    return events.slice(-Math.max(1, Math.min(5000, Number(limit) || 500)))
   }
 
   createTurn({ botId, parentTurnId = null, jobId = null, groupId = null, kind = 'chat', chatKey = null, prompt = '', meta = {} }) {
@@ -156,7 +174,7 @@ export class DurableRuntime {
     return turn
   }
 
-  checkpointTurn(id, { messages, step, usage, trace, lastText, phase = 'between_steps', pendingTool = null }) {
+  checkpointTurn(id, { messages, step, usage, trace, lastText, phase = 'between_steps', pendingTool = null, previousMessages = null, toolLedger = null }) {
     const turn = this.state.turns[id]
     if (!turn) return null
     turn.step = Math.max(turn.step ?? 0, Number(step) || 0)
@@ -168,6 +186,8 @@ export class DurableRuntime {
       usage: usage ?? null,
       trace: trace ?? null,
       lastText: truncate(lastText ?? '', MAX_TEXT),
+      previousMessages: previousMessages ? messagesForCheckpoint(previousMessages) : undefined,
+      toolLedger: toolLedger ? clean(toolLedger) : undefined,
       savedAt: now()
     })
     turn.updatedAt = now()
@@ -182,7 +202,7 @@ export class DurableRuntime {
     return turns.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
   }
 
-  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false }) {
+  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false, autoContinue = false, depth = 1 }) {
     const job = {
       id: uid('job'),
       fromBotId,
@@ -192,6 +212,10 @@ export class DurableRuntime {
       parentTurnId,
       text: truncate(text, MAX_TEXT),
       wait: Boolean(wait),
+      autoContinue: Boolean(autoContinue),
+      depth: Number(depth) || 1,
+      continuationStatus: 'pending',
+      continuationTurnId: null,
       status: 'queued',
       createdAt: now(),
       startedAt: null,
@@ -225,7 +249,7 @@ export class DurableRuntime {
     return jobs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
   }
 
-  createApproval({ id, botId, groupId, tool, args, reason, turnId = null, timeoutMs = 300000 }) {
+  createApproval({ id, botId, groupId, tool, args, reason, turnId = null, toolCallId = null, timeoutMs = 300000 }) {
     const approval = {
       id,
       botId,
@@ -234,6 +258,7 @@ export class DurableRuntime {
       args: clean(args),
       reason,
       turnId,
+      toolCallId,
       status: 'pending',
       createdAt: now(),
       expiresAt: now() + Math.max(1000, Number(timeoutMs) || 300000),
@@ -267,7 +292,10 @@ export class DurableRuntime {
     return Object.values(this.state.turns).filter((turn) => {
       if (turn.status === 'queued') return true
       if (!['running', 'interrupted'].includes(turn.status)) return false
-      return !turn.checkpoint || turn.checkpoint.phase === 'between_steps'
+      if (!turn.checkpoint) return true
+      if (turn.checkpoint.phase === 'between_steps') return true
+      if (turn.checkpoint.phase === 'tool_in_flight') return turn.checkpoint.pendingTool?.replaySafe === true
+      return false
     })
   }
 
@@ -280,20 +308,18 @@ export class DurableRuntime {
         turn.updatedAt = now()
       }
     }
+    for (const turn of Object.values(this.state.turns)) {
+      if (turn.status === 'interrupted' && turn.checkpoint?.phase === 'tool_in_flight' && turn.checkpoint.pendingTool?.replaySafe !== true) {
+        turn.error = 'checkpoint inseguro (ferramenta com efeito externo); requer revisão antes de retomar'
+        turn.updatedAt = now()
+      }
+    }
     for (const job of Object.values(this.state.jobs)) {
       if (['queued', 'running'].includes(job.status)) {
         job.status = 'interrupted'
         job.error = job.error ?? 'processo interrompido'
         job.completedAt = now()
         job.updatedAt = now()
-      }
-    }
-    for (const approval of Object.values(this.state.approvals)) {
-      if (approval.status === 'pending') {
-        approval.status = 'expired'
-        approval.result = 'processo interrompido'
-        approval.resolvedAt = now()
-        approval.updatedAt = now()
       }
     }
     this.scheduleSave()

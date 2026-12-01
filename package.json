@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-bots",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "private": true,
   "description": "Autonomous bots, group chats, routines, inter-bot network and real X11 computer use inside DSH.",
   "type": "module",
@@ -51,7 +51,7 @@
   "scripts": {
     "pack": "npm pack --pack-destination dist",
     "build:public": "node scripts/build-public.mjs",
-    "test": "node --test test/durable.test.mjs"
+    "test": "node --test test/durable.test.mjs test/stress.test.mjs"
   },
   "author": "Giliarde",
   "contributors": [

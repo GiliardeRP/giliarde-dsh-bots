@@ -20,7 +20,7 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.7.1
+## Novidades 1.8.0
 
 - permissões por bot: **somente leitura**, **leitura/escrita** e **root**;
 - root não pede aprovação; leitura/escrita sempre pedem em ações de risco;
@@ -35,6 +35,10 @@ O relatório de entrega, evidências e limitações está em
 - **orquestração visível**: cards agrupados por par mostram `Atlas → Pixel`, contador de mensagens, status do bot alvo e a conversa completa ao clicar; aparece nos dois chats;
 - janela da conversa entre bots fica **centralizada no chat**, não no monitor;
 - **status sem parar**: pergunte “em que pé está?” enquanto o bot trabalha; ele responde na hora sem interromper o turno;
+- **idempotência por toolCallId**: ferramentas replay-safe repetem com segurança; ferramentas com efeito externo entram em revisão e só retomam com confirmação;
+- **aprovações duráveis reidratadas**: aprovação pendente sobrevive a crash/reinício e é reutilizada pela mesma `toolCallId`, sem pedido duplicado;
+- **continuação automática de jobs**: ao terminar um job assíncrono, o bot que delegou recebe o resultado e retoma o fluxo automaticamente;
+- **histórico de eventos reconstruível**: intenção/resultado de ferramenta, checkpoints, aprovações, jobs, retomadas e falhas ficam no journal;
 - **runtime durável**: `runtime.json` com turnos/checkpoints, jobs interbot, filas e aprovações; recuperação automática após reload;
 - **delegação por jobId**: `send_bot_message` com `wait=false` retorna `jobId`; `get_bot_job` e `wait_bot_job` substituem polling;
 - **aba Runtime** para ver turnos, jobs e aprovações com IDs, passo, status e erro;
@@ -65,10 +69,11 @@ O relatório de entrega, evidências e limitações está em
 - **status ao vivo** no indicador de digitação: entendendo pedido, executando comando, processando resultado, usando desktop, com tempo decorrido — sem gastar tokens;
 - **níveis de permissão por bot** no menu **+ → Permissões**: somente leitura, leitura/escrita ou root com validação de senha sudo. Root desativa aprovações; leitura/escrita sempre pedem aprovação para ações de risco. A checagem é por ferramenta, não é sandbox de kernel; root permite `sudo` e deve ser usado com cuidado.
 
-## Migração para 1.7.x
+## Migração para 1.8.x
 
-- Faça backup de `~/.dsh/bots/state.json` antes.
-- O runtime cria `~/.dsh/bots/runtime.json` automaticamente; não há migração destrutiva do `state.json`.
+- Faça backup de `~/.dsh/bots/state.json` e `runtime.json` antes.
+- O runtime mantém o `runtime.json`; não há migração destrutiva do `state.json`.
+- Aprovações pendentes antigas são restauradas na aba Runtime e podem ser aprovadas/negadas; a mesma `toolCallId` reutiliza o pedido.
 - Turnos antigos sem journal começam do zero no próximo pedido; turnos novos são recuperáveis.
 - Se `runtime.json` estiver corrompido, o plugin o renomeia para `runtime.json.corrupt-*` e começa com journal vazio, sem apagar o estado dos bots.
 
@@ -77,10 +82,14 @@ O relatório de entrega, evidências e limitações está em
 O runtime grava `~/.dsh/bots/runtime.json` separado do `state.json`:
 
 - **turnos** com `turnId`, `parentTurnId`, `jobId`, status, passo, deadline, uso e trace;
-- **checkpoint** da conversa após cada rodada de ferramentas;
+- **checkpoint** da conversa após cada rodada e **intenção antes de cada ferramenta**;
+- **ledger de toolCallId** com `replaySafe` por ferramenta;
 - **jobs interbot** com `jobId`, estados `queued/running/completed/failed/cancelled/interrupted` e resultado;
 - **filas** de turnos e **aprovações**;
 - recuperação automática de turnos interrompidos no próximo boot;
+- **eventos** com `turnId/jobId/approvalId` para reconstrução;
+- **aprovações** restauradas e reutilizadas por `turnId + toolCallId`;
+- **continuação automática** de jobs assíncronos no bot delegante;
 - unload do plugin aborta o trabalho ativo, mas preserva checkpoint e fila para retomada.
 
 Ferramentas novas:
@@ -88,7 +97,8 @@ Ferramentas novas:
 - `send_bot_message` com `wait=false` retorna `jobId`;
 - `get_bot_job` consulta;
 - `wait_bot_job` espera com deadline;
-- `cancelJob` via API `/bots-api/jobs/:id/cancel`.
+- `cancelJob` via API `/bots-api/jobs/:id/cancel`;
+- retomada manual: `POST /bots-api/runtime/turns/:id/resume` com `{force:true}` quando o checkpoint é de ferramenta com efeito externo.
 
 Limites efetivos:
 
@@ -106,9 +116,9 @@ Testes isolados:
 npm test
 ```
 
-Os testes cobrem conclusão com trace, delegação por `jobId`, aprovação persistida, unload/reload com retomada, cancelamento de fila, cancelamento de job dependente, concorrência sem mistura de estados, timeout de aprovação e limite de fila.
+Os testes cobrem conclusão com trace, delegação por `jobId`, aprovação persistida/restaurada, unload/reload com retomada, cancelamento de fila, cancelamento de job dependente, concorrência sem mistura, timeout de aprovação, limite de fila, idempotência por `toolCallId`, continuação automática de job, 20 turnos simultâneos, jobs encadeados, falha de ferramenta e reinícios repetidos.
 
-A aba **Runtime** mostra esses registros. O endpoint `GET /bots-api/runtime` expõe o mesmo estado; `?full=1` inclui checkpoints.
+A aba **Runtime** mostra turnos, jobs, aprovações, eventos e botão **Retomar**. Endpoints: `GET /bots-api/runtime`, `GET /bots-api/runtime/events?turnId=...`, `POST /bots-api/runtime/turns/:id/resume`.
 
 ## Instalação
 
@@ -124,16 +134,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.7.1.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.0.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.7.1.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.0.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.7.1.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.8.0.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em

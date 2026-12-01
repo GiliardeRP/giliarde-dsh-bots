@@ -233,6 +233,16 @@ export class BotsApi {
       if (pathname === '/bots-api/desktop/stream') return this.handleDesktopStream(req, res)
       if (req.method === 'GET' && pathname === '/bots-api/bootstrap') return sendJson(res, 200, await this.bootstrap())
       if (req.method === 'GET' && pathname === '/bots-api/desktop') return sendJson(res, 200, { desktop: this.desktop.state(), kill: this.runner.killSwitch })
+      if (req.method === 'GET' && pathname === '/bots-api/runtime/events') {
+        return sendJson(res, 200, {
+          ok: true,
+          events: this.durable?.listEvents({
+            turnId: url.searchParams.get('turnId'),
+            jobId: url.searchParams.get('jobId'),
+            limit: Math.min(5000, Math.max(1, Number(url.searchParams.get('limit')) || 500))
+          }) ?? []
+        })
+      }
       if (req.method === 'GET' && pathname === '/bots-api/runtime') {
         const full = url.searchParams.get('full') === '1'
         const summarize = (turn) => full ? turn : ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })
@@ -241,6 +251,7 @@ export class BotsApi {
           turns: (this.durable?.listTurns({ limit: 100 }) ?? []).map(summarize),
           jobs: this.durable?.listJobs({ limit: 100 }) ?? [],
           approvals: this.durable?.listApprovals({ limit: 100 }) ?? [],
+          events: this.durable?.listEvents({ limit: 100 }) ?? [],
           queues: this.runner.queues ? [...this.runner.queues].map(([botId, queue]) => ({ botId, size: queue.length })) : []
         })
       }
@@ -277,6 +288,17 @@ export class BotsApi {
         const bot = this.store.getBot(routineMatch[1])
         if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
         return sendJson(res, 200, { ok: true, routines: this.store.listRoutines(bot.id) })
+      }
+      const resumeMatch = req.method === 'POST' ? /^\/bots-api\/runtime\/turns\/([^/]+)\/resume$/u.exec(pathname) : null
+      if (resumeMatch) {
+        if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
+        const body = await readBody(req)
+        try {
+          const result = await this.runner.resumeTurn(decodeURIComponent(resumeMatch[1]), { force: body?.force === true })
+          return sendJson(res, 200, { ok: true, result: { text: result.text, turnId: result.turnId } })
+        } catch (error) {
+          return sendJson(res, 409, { ok: false, error: error instanceof Error ? error.message : String(error) })
+        }
       }
       if (req.method !== 'POST') return sendText(res, 405, 'method not allowed')
       if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
