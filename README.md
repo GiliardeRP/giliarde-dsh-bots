@@ -20,7 +20,7 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.7.0
+## Novidades 1.7.1
 
 - permissões por bot: **somente leitura**, **leitura/escrita** e **root**;
 - root não pede aprovação; leitura/escrita sempre pedem em ações de risco;
@@ -65,6 +65,13 @@ O relatório de entrega, evidências e limitações está em
 - **status ao vivo** no indicador de digitação: entendendo pedido, executando comando, processando resultado, usando desktop, com tempo decorrido — sem gastar tokens;
 - **níveis de permissão por bot** no menu **+ → Permissões**: somente leitura, leitura/escrita ou root com validação de senha sudo. Root desativa aprovações; leitura/escrita sempre pedem aprovação para ações de risco. A checagem é por ferramenta, não é sandbox de kernel; root permite `sudo` e deve ser usado com cuidado.
 
+## Migração para 1.7.x
+
+- Faça backup de `~/.dsh/bots/state.json` antes.
+- O runtime cria `~/.dsh/bots/runtime.json` automaticamente; não há migração destrutiva do `state.json`.
+- Turnos antigos sem journal começam do zero no próximo pedido; turnos novos são recuperáveis.
+- Se `runtime.json` estiver corrompido, o plugin o renomeia para `runtime.json.corrupt-*` e começa com journal vazio, sem apagar o estado dos bots.
+
 ## Runtime durável
 
 O runtime grava `~/.dsh/bots/runtime.json` separado do `state.json`:
@@ -90,7 +97,16 @@ Limites efetivos:
 - bash/tool: `toolTimeoutMs` (máx. 600 s);
 - aprovação: segue o deadline do turno + 60 s de margem;
 - interbot aguardando: `interbotTimeoutMs`;
+- fila por bot: `maxQueuedTurnsPerBot` (padrão 50);
 - lock do desktop: `lockWaitTimeoutMs`.
+
+Testes isolados:
+
+```sh
+npm test
+```
+
+Os testes cobrem conclusão com trace, delegação por `jobId`, aprovação persistida, unload/reload com retomada, cancelamento de fila, cancelamento de job dependente, concorrência sem mistura de estados, timeout de aprovação e limite de fila.
 
 A aba **Runtime** mostra esses registros. O endpoint `GET /bots-api/runtime` expõe o mesmo estado; `?full=1` inclui checkpoints.
 
@@ -108,16 +124,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.7.0.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.7.1.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.7.0.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.7.1.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.7.0.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.7.1.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em

@@ -281,6 +281,11 @@ export class BotRunner {
     }
     if (!existing) void this.durable?.flush()
     const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId }
+    const existingQueue = this.queues.get(bot.id) ?? []
+    if (existingQueue.length >= (Number(this.config.maxQueuedTurnsPerBot) || 50)) {
+      this.durable?.updateTurn(run.id, { status: 'failed', error: 'fila do bot cheia', endedAt: now() })
+      return Promise.reject(new Error('fila do bot cheia'))
+    }
     const promise = new Promise((resolve, reject) => {
       const item = { bot, run, options, resolve, reject }
       const queue = this.queues.get(bot.id) ?? []
@@ -747,6 +752,10 @@ export class BotRunner {
         signal?.removeEventListener?.('abort', abort)
       })
     void promise.catch(() => {})
+    void promise.finally(() => {
+      const finished = this.getJob(job.id)
+      if (finished && ['completed', 'failed', 'cancelled', 'interrupted'].includes(finished.status)) this.jobPromises.delete(job.id)
+    }).catch(() => {})
     this.jobPromises.set(job.id, promise)
     if (wait) {
       const result = await this.waitJob(job.id, { timeoutMs: Number(this.config.interbotTimeoutMs) || 600000, signal })

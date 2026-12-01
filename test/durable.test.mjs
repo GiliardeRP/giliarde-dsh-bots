@@ -352,3 +352,23 @@ test('aprovação continua no journal depois de um novo load', async () => {
   await reloaded.close()
   await fs.rm(root, { recursive: true, force: true })
 })
+
+test('fila por bot tem limite explícito e não cresce sem controle', async () => {
+  const { root, store, durable } = await setup()
+  const bot = await addBot(store, { name: 'Limited' })
+  const ctx = { llm: { async *stream(options) {
+    await new Promise((resolve, reject) => {
+      options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+    })
+  } }, get() { return null } }
+  const runner = makeRunner({ store, durable, ctx, config: { maxQueuedTurnsPerBot: 1 } })
+  const active = runner.runTurn(bot, { prompt: 'active', chatKey: chatKeyForBot(bot.id) }).catch((error) => error)
+  const queued = runner.runTurn(bot, { prompt: 'queued', chatKey: chatKeyForBot(bot.id) }).catch((error) => error)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const rejected = await runner.runTurn(bot, { prompt: 'overflow', chatKey: chatKeyForBot(bot.id) }).catch((error) => error)
+  assert.match(rejected.message, /fila do bot cheia/)
+  runner.stopTurn(bot.id)
+  await Promise.all([active, queued])
+  await durable.close()
+  await fs.rm(root, { recursive: true, force: true })
+})

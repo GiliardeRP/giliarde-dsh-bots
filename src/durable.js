@@ -46,7 +46,15 @@ export class DurableRuntime {
   async load() {
     if (this.loaded) return this
     await ensureDir(this.rootDir)
-    const stored = await readJson(this.file, null)
+    let stored = null
+    try {
+      stored = await readJson(this.file, null)
+    } catch (error) {
+      const corrupt = `${this.file}.corrupt-${Date.now()}`
+      try { await fs.rename(this.file, corrupt) } catch {}
+      this.lastError = `runtime.json inválido; movido para ${corrupt}: ${error instanceof Error ? error.message : String(error)}`
+      this.logger?.warn?.(`bots durable: ${this.lastError}`)
+    }
     if (stored && typeof stored === 'object') {
       this.state = {
         ...emptyState(),

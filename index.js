@@ -40,7 +40,8 @@ function defaults(config = {}) {
     toolTimeoutMs: Number(config.toolTimeoutMs) || 120000,
     lockIdleTimeoutMs: Number(config.lockIdleTimeoutMs) || 120000,
     lockWaitTimeoutMs: Number(config.lockWaitTimeoutMs) || 180000,
-    maxGroupBotMessages: Number(config.maxGroupBotMessages) || 12
+    maxGroupBotMessages: Number(config.maxGroupBotMessages) || 12,
+    maxQueuedTurnsPerBot: Number(config.maxQueuedTurnsPerBot) || 50
   }
 }
 
