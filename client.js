@@ -254,6 +254,21 @@ window.__ModuleLoader__.load({
 .bots-msg.me:hover .bots-msgactions,.bots-msg.me:focus-within .bots-msgactions{visibility:visible;opacity:1;pointer-events:auto}
 .bots-usertime{color:rgba(255,255,255,.72);font-size:10px;line-height:1;margin-left:auto;white-space:nowrap}
 .bots-msgtime{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:2px 7px;border-radius:999px;background:rgba(62,230,176,.06);border:1px solid rgba(62,230,176,.14);color:#9fe6d1;font-size:10.5px;font-weight:600;white-space:nowrap}
+.bots-interbotmsg{width:100%;max-width:min(760px,92%);margin:3px auto;background:rgba(109,140,255,.07);border:1px solid rgba(109,140,255,.2);border-radius:11px;padding:8px 11px;cursor:pointer;transition:background .15s,border-color .15s}
+.bots-interbotmsg:hover,.bots-interbotmsg:focus-visible{background:rgba(109,140,255,.13);border-color:rgba(109,140,255,.4);outline:none}
+.bots-interbothead{display:flex;align-items:center;gap:5px;font-size:11px;color:#b8c6dc;flex-wrap:wrap}
+.bots-interbothead svg{color:#9db1ff;flex:0 0 auto}.bots-interbothead b{color:#e2ebf9;font-weight:600}
+.bots-interbotarrow{color:#7f8fa6}.bots-interbothead .bots-hint{margin-left:auto;font-size:9.5px}
+.bots-interbotbadge{font-size:9px;text-transform:uppercase;letter-spacing:.04em;padding:1px 5px;border-radius:999px;border:1px solid rgba(148,163,184,.25);color:#9fb0c9;background:rgba(255,255,255,.04)}
+.bots-interbotbadge.active{color:#9fe6d1;border-color:rgba(62,230,176,.3);background:rgba(62,230,176,.09)}
+.bots-interbotbadge.done{color:#a7f3d0;border-color:rgba(62,230,176,.22);background:rgba(62,230,176,.06)}
+.bots-interbottext{font-size:11.5px;color:#aebed6;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bots-interbotactivity{font-size:10.5px;color:#8fe9d2;margin-top:3px}
+.bots-interbotthread{display:flex;flex-direction:column;gap:9px;max-height:56vh;overflow:auto;padding:2px}
+.bots-interbotitem{background:rgba(255,255,255,.035);border:1px solid var(--b-line2);border-radius:10px;padding:9px 11px}
+.bots-interbotitem.reply{background:rgba(62,230,176,.05);border-color:rgba(62,230,176,.16)}
+.bots-interbotitemhead{font-size:10.5px;color:#8fa0b7;margin-bottom:4px}.bots-interbotitemhead b{color:#dbe7f5}.bots-interbotitemhead .bots-hint{font-size:10px}
+.bots-interbotitembody{font-size:12.5px;color:#d7e2f1}.bots-interbotitembody .bots-msgtext{font-size:12.5px}
 .bots-msg.approval{max-width:min(920px,96%)}
 .bots-approvalmsg{background:linear-gradient(135deg,rgba(245,158,11,.09),rgba(255,255,255,.02));border:1px solid rgba(245,158,11,.3);border-radius:13px;padding:10px 12px;color:#f3d8a2;box-shadow:0 10px 30px rgba(0,0,0,.15)}
 .bots-approvalhead{display:flex;align-items:center;gap:7px;font-size:11.5px;color:#f5c97a;margin-bottom:6px}
@@ -1049,6 +1064,36 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function InterbotCard({ record, status, onOpen }) {
+      const active = !record.reply && ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status)
+      const badge = record.reply ? 'respondeu' : active ? 'executando' : 'enviado'
+      return h('div', { className: 'bots-interbotmsg', role: 'button', tabIndex: 0, onClick: onOpen, onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen?.() } }, title: 'Abrir conversa entre os bots' },
+        h('div', { className: 'bots-interbothead' },
+          h(IconNetwork, { size: 13 }),
+          h('b', null, record.fromName),
+          h('span', { className: 'bots-interbotarrow' }, '→'),
+          h('b', null, record.toName),
+          h('span', { className: cx('bots-interbotbadge', active && 'active', record.reply && 'done') }, badge),
+          h('span', { className: 'bots-hint' }, clock(record.createdAt))
+        ),
+        h('div', { className: 'bots-interbottext' }, String(record.text ?? '').replace(/\s+/gu, ' ').slice(0, 240)),
+        active ? h('div', { className: 'bots-interbotactivity' }, activityText(status)) : null
+      )
+    }
+
+    function InterbotModal({ record, records, onClose }) {
+      const pair = records
+        .filter((item) => (item.fromBotId === record.fromBotId && item.toBotId === record.toBotId) || (item.fromBotId === record.toBotId && item.toBotId === record.fromBotId))
+        .slice()
+        .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+      return h(Modal, { title: `${record.fromName} ↔ ${record.toName}`, onClose, wide: true },
+        h('div', { className: 'bots-interbotthread' }, pair.map((item) => h('div', { key: item.id, className: cx('bots-interbotitem', item.reply && 'reply') },
+          h('div', { className: 'bots-interbotitemhead' }, h('b', null, item.fromName), h('span', null, ' → '), h('b', null, item.toName), h('span', { className: 'bots-hint' }, ` · ${clock(item.createdAt)}`)),
+          h('div', { className: 'bots-interbotitembody' }, renderRich(item.text))
+        )))
+      )
+    }
+
     function MessageBubble({ message, botName, onReply, onOpenArtifact, onTrace, onEdit, onResend, onRetry, retryDisabled }) {
       const isMe = message.author.type === 'human'
       const isSystem = message.author.type === 'system'
@@ -1515,12 +1560,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ChatThread({ messages, botMap, typing, typingStatus, onSend, onReply, onOpenArtifact, placeholder, mentionOptions, onStop, stopName, onUpload, quick, onTrace, approvals = [], onApproval, permission }) {
+    function ChatThread({ messages, botMap, typing, typingStatus, onSend, onReply, onOpenArtifact, placeholder, mentionOptions, onStop, stopName, onUpload, quick, onTrace, approvals = [], onApproval, permission, network = [], statuses = {} }) {
       const [reply, setReply] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
       const [atBottom, setAtBottom] = useState(true)
       const [droppedFiles, setDroppedFiles] = useState(null)
       const [dragActive, setDragActive] = useState(false)
+      const [networkRecord, setNetworkRecord] = useState(null)
       const dragDepth = useRef(0)
       const [, setTick] = useState(0)
       const listRef = useRef(null)
@@ -1533,7 +1579,11 @@ window.__ModuleLoader__.load({
         if (!atBottom) return
         const el = listRef.current
         if (el) el.scrollTop = el.scrollHeight
-      }, [messages.length, typing, approvals.length, atBottom])
+      }, [messages.length, network.length, typing, approvals.length, atBottom])
+      const timeline = useMemo(() => [
+        ...messages.map((message, index) => ({ kind: 'message', message, index, at: new Date(message.createdAt).getTime() || 0 })),
+        ...network.map((record) => ({ kind: 'network', record, at: new Date(record.createdAt).getTime() || 0 }))
+      ].sort((a, b) => a.at - b.at), [messages, network])
       useEffect(() => {
         if (!typing) return
         const timer = setInterval(() => setTick((value) => value + 1), 1000)
@@ -1570,20 +1620,28 @@ window.__ModuleLoader__.load({
         dragActive ? h('div', { className: 'bots-dropzone' }, h(IconUpload, { size: 28 }), h('b', null, 'Solte para anexar'), h('span', null, 'Imagens e arquivos entram como anexo no campo.')) : null,
         h('div', { className: 'bots-chatbody' },
         h('div', { className: 'bots-messages', ref: listRef, onScroll: (event) => { const el = event.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48) } },
-          messages.length === 0 ? h('div', { className: 'bots-empty', style: { padding: 24 } },
+          timeline.length === 0 ? h('div', { className: 'bots-empty', style: { padding: 24 } },
             h('h3', null, 'Nenhuma mensagem ainda'),
             h('p', null, 'Envie a primeira mensagem para começar.')
-          ) : messages.map((message, index) => {
-            const previousUser = [...messages.slice(0, index)].reverse().find((item) => item.author.type === 'human')
+          ) : timeline.map((item) => {
+            if (item.kind === 'network') return h(InterbotCard, {
+              key: item.record.id,
+              record: item.record,
+              status: statuses[item.record.toBotId],
+              onOpen: () => setNetworkRecord(item.record)
+            })
+            const message = item.message
+            const index = item.index
+            const previousUser = [...messages.slice(0, index)].reverse().find((entry) => entry.author.type === 'human')
             return h(MessageBubble, {
               key: message.id,
               message,
               botName: botMap?.get(message.author.id),
-              onReply: (item) => setReply(item),
+              onReply: (entry) => setReply(entry),
               onOpenArtifact,
               onTrace,
-              onEdit: (item) => setEditDraft({ text: item.text, nonce: Date.now() }),
-              onResend: (item) => onSend(item.text, null, []),
+              onEdit: (entry) => setEditDraft({ text: entry.text, nonce: Date.now() }),
+              onResend: (entry) => onSend(entry.text, null, []),
               onRetry: previousUser ? () => onSend(previousUser.text, null, []) : undefined,
               retryDisabled: Boolean(typing)
             })
@@ -1599,7 +1657,8 @@ window.__ModuleLoader__.load({
         ),
         !atBottom && messages.length > 0 ? h('button', { className: 'bots-jump', onClick: scrollToBottom, title: 'Ir para as últimas mensagens', 'aria-label': 'Ir para as últimas mensagens' }, h(IconChevronDown, { size: 18 })) : null
         ),
-        h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles })
+        h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles }),
+        networkRecord ? h(InterbotModal, { record: networkRecord, records: network, onClose: () => setNetworkRecord(null) }) : null
       )
     }
 
@@ -2120,6 +2179,7 @@ window.__ModuleLoader__.load({
       const active = ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status) || Boolean(typing)
       const botMap = useMemo(() => new Map(state.bots.map((item) => [item.id, item.name])), [state.bots])
       const approvals = state.approvals.filter((approval) => approval.botId === bot.id && !approval.groupId)
+      const network = (state.interbot ?? []).filter((item) => item.fromBotId === bot.id || item.toBotId === bot.id)
       const lastTraceMessage = [...messages].reverse().find((message) => message.meta?.trace)
       const contextUsed = lastTraceMessage?.meta?.trace?.contextTokens ?? lastTraceMessage?.meta?.usage?.totalTokens ?? 0
       const contextWindow = contextWindowFor(state.models, bot.model?.provider, bot.model?.model)
@@ -2178,6 +2238,8 @@ window.__ModuleLoader__.load({
           stopName: bot.name,
           typingStatus: status,
           approvals,
+          network,
+          statuses: state.statuses,
           permission: {
             level: bot.permissionLevel ?? 'write',
             ...permissionState,

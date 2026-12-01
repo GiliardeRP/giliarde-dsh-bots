@@ -657,6 +657,31 @@ export class BotsApi {
     return `\n\nANEXOS DO HUMANO:\n${attachments.map((item) => `- ${item.name} (${item.mediaType}, ${item.size} bytes) em ${item.path}`).join('\n')}\nUse a ferramenta read quando for texto; imagens podem ser abertas/inspecionadas no desktop se necessário.`
   }
 
+  isStatusQuery(text) {
+    return /(?:em que p[ée]|status|andamento|como (?:est[áa]|t[áa](?: indo)?)|o que (?:est[áa]|t[áa]) fazendo|trav(?:ou|ado)|demorando|progresso|concluiu|andando|finaliz(?:ando|ou|ar)|termin(?:ou|ando|ar)|acab(?:ou|ando))/iu.test(String(text ?? ''))
+  }
+
+  buildStatusReport(bot) {
+    const active = this.store.listBots()
+      .filter((item) => this.runner.controllers?.has(item.id))
+      .map((item) => {
+        const status = this.runner.statusFor(item)
+        const task = status.task || status.label || 'trabalhando'
+        const seconds = Math.max(1, Math.round((Date.now() - (status.since ?? Date.now())) / 1000))
+        return `- ${item.name}: ${task} (${seconds}s)`
+      })
+    const recent = this.store.listInterbot(250)
+      .filter((item) => item.fromBotId === bot.id || item.toBotId === bot.id)
+      .slice(-4)
+      .map((item) => `- ${item.fromName} → ${item.toName}: ${String(item.text ?? '').replace(/\s+/gu, ' ').slice(0, 180)}`)
+    const parts = ['Ainda estou trabalhando — não parei.', '']
+    parts.push(active.length ? `Em execução:\n${active.join('\n')}` : 'Nenhum bot ativo no momento.')
+    parts.push('')
+    parts.push(recent.length ? `Últimas trocas:\n${recent.join('\n')}` : 'Nenhuma troca entre bots ainda.')
+    parts.push('', 'Pode continuar escrevendo; eu respondo sem interromper o trabalho.')
+    return parts.join('\n')
+  }
+
   async sendDirect(id, body, res) {
     const bot = this.store.getBot(id)
     if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
@@ -674,6 +699,17 @@ export class BotsApi {
       attachments
     }))
     this.broadcast({ type: 'message', message: human })
+    if (this.isStatusQuery(text) && this.runner.controllers?.has(bot.id)) {
+      const report = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: this.buildStatusReport(bot),
+        meta: { statusReport: true }
+      }))
+      this.broadcast({ type: 'message', message: report })
+      return sendJson(res, 200, { ok: true, message: human, status: report })
+    }
     void this.runDirect(bot, text, chatKey, attachments)
     return sendJson(res, 200, { ok: true, message: human })
   }
