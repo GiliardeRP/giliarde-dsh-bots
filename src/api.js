@@ -789,6 +789,31 @@ export class BotsApi {
       .slice(0, 3)
   }
 
+  async deliverableAttachments(text, bot, chatKey) {
+    const urls = [...String(text ?? '').matchAll(/https?:\/\/[^\s)\]]+\.(?:mp4|webm|mov|mkv|pdf|png|jpe?g|webp|mp3|wav|txt|md)(?:\?[^\s)\]]*)?/giu)].slice(0, 2)
+    const out = []
+    for (const match of urls) {
+      const url = match[0]
+      // Evita SSRF: só anexa arquivos servidos por localhost/rede privada.
+      let parsed
+      try { parsed = new URL(url) } catch { continue }
+      if (!/^(127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/u.test(parsed.hostname)) continue
+      const name = decodeURIComponent(parsed.pathname.split('/').pop() || 'arquivo')
+      if (this.store.getMessages(chatKey, 30).some((message) => message.attachments?.some((item) => item.name === name))) continue
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(15000) })
+        if (!response.ok) continue
+        const buffer = Buffer.from(await response.arrayBuffer())
+        if (!buffer.length || buffer.length > 200 * 1024 * 1024) continue
+        const ext = path.extname(name).toLowerCase()
+        const mediaType = ({ '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.txt': 'text/plain', '.md': 'text/markdown' })[ext] ?? 'application/octet-stream'
+        const upload = await this.store.saveUpload(buffer, name, mediaType)
+        out.push(this.store.publicUpload(upload))
+      } catch {}
+    }
+    return out
+  }
+
   async runDirect(bot, text, chatKey, attachments = []) {
     const targets = this.directTargets(bot, text)
     if (targets.length > 0) {
@@ -901,12 +926,13 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
       const textOut = String(result.text ?? '').trim()
       if (!textOut) return
       const outAttachments = result.artifact ? [{ kind: 'screenshot', artifact: result.artifact, url: `/bots-api/artifacts/${result.artifact}` }] : []
+      const deliverables = await this.deliverableAttachments(textOut, bot, chatKey)
       const message = this.store.addMessage(defaultMessage({
         chatKey,
         botId: bot.id,
         author: { type: 'bot', id: bot.id, name: bot.name },
         text: redact(textOut),
-        attachments: outAttachments,
+        attachments: [...outAttachments, ...deliverables],
         meta: { turnId: result.turnId, executionId: result.turnId, usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
       }))
       this.broadcast({ type: 'message', message })

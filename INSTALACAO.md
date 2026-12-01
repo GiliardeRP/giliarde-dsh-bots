@@ -19,7 +19,7 @@ Reinicie o DSH, abra **Plugins** e ative `include:bots` se necessário.
 ## Instalar via tarball
 
 ```sh
-dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.5.tgz
+dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.6.tgz
 ```
 
 Ou use o Plugin Manager → instalar bundle → selecionar o `.tgz`.
