@@ -2389,8 +2389,9 @@ window.__ModuleLoader__.load({
       const [permissionState, setPermissionState] = useState({ busy: false, needsPassword: false, error: null })
       const messages = state.messages[`d:${bot.id}`] ?? []
       const status = state.statuses[bot.id] ?? bot.status
-      const typing = state.directTyping[bot.id]
-      const active = ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status) || Boolean(typing)
+      const liveTyping = state.directTyping[bot.id]
+      const active = ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status) || Boolean(liveTyping)
+      const typing = liveTyping || (active ? bot.name : null)
       const botMap = useMemo(() => new Map(state.bots.map((item) => [item.id, item.name])), [state.bots])
       const approvals = state.approvals.filter((approval) => approval.botId === bot.id && !approval.groupId)
       const network = (state.interbot ?? []).filter((item) => item.fromBotId === bot.id || item.toBotId === bot.id)
@@ -2424,11 +2425,10 @@ window.__ModuleLoader__.load({
           h(Avatar, { value: bot.avatar, name: bot.name, large: true }),
           h('div', { className: 'bots-detailtitle' },
             h('div', { className: 'bots-name' }, bot.name, bot.canManage ? h('span', { className: 'bots-chip busy', style: { marginLeft: 6 } }, 'gestor') : null),
-            h('div', { className: 'bots-sub' }, `${bot.description || 'sem descrição'} · ${statusLabel(status?.status)}${status?.task ? ` · ${status.task}` : ''}`),
+            h('div', { className: 'bots-sub' }, bot.description || 'sem descrição'),
             h('div', { className: 'bots-contextrow' }, h(ContextMeter, { used: contextUsed, window: contextWindow }))
           ),
           h('div', { className: 'bots-spacer' }),
-          h(StatusChip, { status }),
           h('div', { className: 'bots-actions' },
             active
               ? h(StopBotButton, { store, botId: bot.id, name: bot.name })

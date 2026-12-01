@@ -359,3 +359,29 @@ test('chat_reply fala no meio da tarefa e status_update muda o status real', asy
   assert.equal(durable.getTurn(turn.id).activity.label, 'Lendo o arquivo')
   await durable.close(); await fs.rm(root, { recursive: true, force: true })
 })
+
+test('“pare tudo” cancela a execução e não vira orientação', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Parar Tudo')
+  let startedResolve
+  const started = new Promise((resolve) => { startedResolve = resolve })
+  const ctx = { llm: { async *stream(options) {
+    if (String(options.system ?? '').includes('CONVERSANDO')) {
+      yield { type: 'block-end', block: { type: 'text', text: 'ok' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    startedResolve()
+    await new Promise((resolve, reject) => options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const running = r.runTurn(b, { prompt: 'longo', chatKey: chatKeyForBot(b.id) }).catch((error) => error)
+  await Promise.race([started, new Promise((resolve) => setTimeout(resolve, 1000))])
+  const turnId = r.getExecution(b.id).executionId
+  const answer = await r.converseWhileBusy(b, { text: 'pare tudo!', chatKey: chatKeyForBot(b.id) })
+  assert.equal(r.killSwitch, true)
+  assert.match(answer.text, /parei tudo/i)
+  assert.equal(durable.getTurn(turnId).guidance.length, 0)
+  await running
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})

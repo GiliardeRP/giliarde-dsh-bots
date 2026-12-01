@@ -995,16 +995,18 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       return null
     }
     const command = String(text ?? '').trim()
-    if (/^(pare|parar|pausa|pausar|cancele|cancelar|interrompa|interromper)\b/iu.test(command)) {
+    if (/^(pare|para|parar|pausa|pausar|cancele|cancelar|interrompa|interromper)(?:\s+(?:tudo|agora|já|ja))?\b/iu.test(command)) {
+      const all = /\b(?:tudo|todos)\b/iu.test(command)
       const pause = /pausa|pausar/iu.test(command)
-      if (pause) this.pauseBot(bot.id)
+      if (all) this.stopAll()
+      else if (pause) this.pauseBot(bot.id)
       else this.stopTurn(bot.id)
       const message = this.store.addMessage(defaultMessage({
         chatKey,
         botId: bot.id,
         author: { type: 'bot', id: bot.id, name: bot.name },
-        text: pause ? 'Pausei a execução. Quando quiser, use Retomar bot.' : 'Parei a execução atual. O histórico e o checkpoint foram preservados.',
-        meta: { conversation: true, executionId: execution.executionId, control: pause ? 'pause' : 'stop' }
+        text: all ? 'Parei tudo. Quando quiser, retome os bots.' : pause ? 'Pausei a execução. Quando quiser, use Retomar bot.' : 'Parei a execução atual. O histórico e o checkpoint foram preservados.',
+        meta: { conversation: true, executionId: execution.executionId, control: all ? 'stop-all' : pause ? 'pause' : 'stop' }
       }))
       this.emit({ type: 'message', message })
       return message
