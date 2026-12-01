@@ -1595,6 +1595,19 @@ window.__ModuleLoader__.load({
             value: text,
             rows: 1,
             onChange: (event) => { setText(event.target.value); setMentionDismissed(false) },
+            onPaste: (event) => {
+              const items = Array.from(event.clipboardData?.items ?? [])
+              const files = items
+                .filter((item) => item.kind === 'file' && String(item.type || '').startsWith('image/'))
+                .map((item) => item.getAsFile())
+                .filter(Boolean)
+              if (files.length === 0) return
+              const hasText = items.some((item) => item.kind === 'string' && item.type === 'text/plain')
+              // Se houver texto junto, deixa o texto entrar também; a imagem é
+              // adicionada como anexo pelo mesmo pipeline do drag-and-drop.
+              if (!hasText) event.preventDefault()
+              void uploadFiles(files)
+            },
             onKeyDown: (event) => {
               if (suggestions.length > 0) {
                 if (event.key === 'ArrowDown') {
