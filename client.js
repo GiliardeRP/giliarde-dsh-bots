@@ -321,6 +321,14 @@ window.__ModuleLoader__.load({
 .bots-runtimetop{display:flex;align-items:center;gap:6px;min-width:0}.bots-runtimetop b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bots-runtimetop .bots-hint{margin-left:auto;font-size:9px}
 .bots-runtimeitem .bots-mono{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:900px){.bots-runtimegrid{grid-template-columns:1fr}}
+.bots-chatpane{display:flex;flex-direction:column;flex:1;min-height:0}
+.bots-execution{margin:8px 10px 0;padding:8px 10px;border:1px solid rgba(94,234,212,.22);background:rgba(20,184,166,.055);border-radius:10px;flex:0 0 auto}
+.bots-execution.stale{border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.06)}
+.bots-executionline{display:flex;align-items:center;gap:7px;min-width:0}.bots-executionline strong{font-size:11.5px;color:#d9fff7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bots-executionline .bots-hint{white-space:nowrap}
+.bots-executiondot{width:7px;height:7px;border-radius:50%;background:#2dd4bf;box-shadow:0 0 0 3px rgba(45,212,191,.12);flex:0 0 auto}.bots-execution.stale .bots-executiondot{background:#f87171}
+.bots-executiondetail{font-size:10.5px;color:#8fa4b8;margin:3px 0 0 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bots-executionjobs{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 0 14px}.bots-executionjobs .bots-chip{font-size:9px;padding:2px 5px}
+.bots-executionevents{margin:7px 0 0 14px;border-top:1px solid rgba(255,255,255,.08);padding-top:5px;max-height:150px;overflow:auto}.bots-executionevent{display:flex;gap:8px;font-size:10px;padding:2px 0;color:#b8c7d9}.bots-executionevent .bots-hint{width:58px;flex:0 0 auto}
 .bots-library{padding:16px}
 .bots-libhead{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:10px}
 .bots-libhead h3{margin:0 0 2px;font-size:15px;color:#edf5ff}
@@ -693,6 +701,7 @@ window.__ModuleLoader__.load({
         actions: [],
         settings: {},
         runtime: { turns: [], jobs: [], approvals: [] },
+        executions: {},
         models: [],
         toolNames: [],
         typing: {},
@@ -739,6 +748,17 @@ window.__ModuleLoader__.load({
           if (!res.ok || json.ok === false) throw new Error(json.error || `HTTP ${res.status}`)
           const stateStatuses = { ...json.statuses }
           for (const bot of json.bots) stateStatuses[bot.id] = bot.status ?? stateStatuses[bot.id]
+          for (const [botId, execution] of Object.entries(json.executions ?? {})) {
+            if (!execution) continue
+            stateStatuses[botId] = {
+              ...(stateStatuses[botId] ?? {}),
+              botId, status: execution.stale ? 'error' : 'thinking',
+              label: execution.stale ? 'sem heartbeat' : execution.label,
+              task: execution.detail ?? execution.label,
+              since: execution.startedAt,
+              error: execution.stale ? 'sem heartbeat recente' : null
+            }
+          }
           set({
             ready: true,
             loading: false,
@@ -756,6 +776,7 @@ window.__ModuleLoader__.load({
             actions: json.actions,
             settings: json.settings,
             runtime: json.runtime ?? { turns: [], jobs: [], approvals: [] },
+            executions: json.executions ?? {},
             models: json.models,
             toolNames: json.toolNames
           })
@@ -783,6 +804,15 @@ window.__ModuleLoader__.load({
             const statuses = { ...state.statuses, [event.status.botId]: event.status }
             const bots = state.bots.map((bot) => bot.id === event.status.botId ? { ...bot, status: event.status, lastActivityAt: event.status.lastActivityAt ?? bot.lastActivityAt } : bot)
             set({ statuses, bots })
+            break
+          }
+          case 'execution.updated': {
+            const executions = { ...(state.executions ?? {}) }
+            if (event.execution) executions[event.execution.botId] = event.execution
+            else if (event.botId) delete executions[event.botId]
+            const statuses = { ...state.statuses }
+            if (event.execution) statuses[event.execution.botId] = { ...(statuses[event.execution.botId] ?? {}), botId: event.execution.botId, status: event.execution.stale ? 'error' : 'thinking', label: event.execution.label, task: event.execution.detail ?? '', since: event.execution.startedAt, error: event.execution.stale ? 'sem heartbeat recente' : null }
+            set({ executions, statuses })
             break
           }
           case 'turn.updated': {
@@ -895,7 +925,11 @@ window.__ModuleLoader__.load({
         if (es) return
         try {
           es = new EventSource('/bots-api/events')
-          es.onopen = () => set({ connected: true })
+          es.onopen = () => {
+            set({ connected: true })
+            // Reconcilia o estado persistido depois de uma queda/reconexão.
+            void load()
+          }
           es.onmessage = (message) => {
             try { handleEvent(JSON.parse(message.data)) } catch {}
           }
@@ -2286,6 +2320,52 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function ExecutionPanel({ store, bot, execution }) {
+      const [open, setOpen] = useState(false)
+      const [events, setEvents] = useState([])
+      const [, setTick] = useState(0)
+      useEffect(() => {
+        if (!execution) return
+        const timer = setInterval(() => setTick((value) => value + 1), 1000)
+        return () => clearInterval(timer)
+      }, [execution?.executionId])
+      useEffect(() => {
+        if (!open || !execution?.executionId) return
+        fetch(`/bots-api/runtime/events?turnId=${encodeURIComponent(execution.executionId)}&limit=100`, { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+          .then((response) => response.json())
+          .then((json) => setEvents(json.events ?? []))
+          .catch(() => {})
+      }, [open, execution?.executionId])
+      if (!execution) return null
+      const elapsed = Math.max(0, Math.round((Date.now() - Number(execution.startedAt)) / 1000))
+      const label = execution.phase === 'tool' ? `Ferramenta: ${execution.tool ?? 'executando'}`
+        : execution.phase === 'approval' ? 'Aguardando aprovação humana'
+          : execution.phase === 'waiting_job' ? 'Aguardando outro bot'
+            : execution.label
+      const eventLabel = (event) => ({
+        'turn.queued': 'Execução enfileirada', 'turn.started': 'Execução iniciada',
+        'turn.checkpoint': 'Checkpoint salvo', 'turn.completed': 'Tarefa concluída',
+        'turn.failed': 'Tarefa falhou', 'turn.interrupted': 'Tarefa interrompida',
+        'turn.cancelled': 'Tarefa cancelada', 'tool.intent': `Iniciou ${event.data?.name ?? 'ferramenta'}`,
+        'tool.result': `Concluiu ${event.data?.name ?? 'ferramenta'}`, 'job.queued': 'Job criado',
+        'job.started': 'Job iniciado', 'job.completed': 'Job concluído', 'job.failed': 'Job falhou',
+        'approval.requested': 'Aprovação solicitada', 'approval.resolved': 'Aprovação resolvida'
+      }[event.type] ?? event.type)
+      return h('div', { className: cx('bots-execution', execution.stale && 'stale') },
+        h('div', { className: 'bots-executionline' },
+          h('span', { className: 'bots-executiondot' }),
+          h('strong', null, execution.stale ? 'Sem heartbeat recente' : label),
+          h('span', { className: 'bots-hint' }, `· ${execution.executionId} · ${elapsed}s`),
+          h('div', { className: 'bots-spacer' }),
+          h('button', { className: 'bots-btn sm', onClick: () => setOpen((value) => !value) }, open ? 'Ocultar histórico' : 'Histórico'),
+          h('button', { className: 'bots-btn sm danger', onClick: () => store.api(`bots/${bot.id}/stop`, {}).catch(() => {}) }, 'Parar')
+        ),
+        execution.detail ? h('div', { className: 'bots-executiondetail' }, execution.detail) : null,
+        execution.jobs?.length ? h('div', { className: 'bots-executionjobs' }, execution.jobs.map((job) => h('span', { key: job.id, className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn') }, `${job.fromName} → ${job.toName}: ${job.status}`))) : null,
+        open ? h('div', { className: 'bots-executionevents' }, events.length === 0 ? h('div', { className: 'bots-hint' }, 'Sem eventos visíveis ainda.') : events.map((event) => h('div', { key: event.id, className: 'bots-executionevent' }, h('span', { className: 'bots-hint' }, new Date(event.at).toLocaleTimeString('pt-BR')), h('span', null, eventLabel(event))))) : null
+      )
+    }
+
     function BotDetail({ store, bot, onDelete, onOpenArtifact }) {
       const state = useStore(store)
       const [tab, setTab] = useState('chat')
@@ -2346,7 +2426,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bots-subtabs' },
           ['chat', 'config', 'memory', 'routines', 'library'].map((key) => h('button', { key, className: cx('bots-subtab', tab === key && 'active'), onClick: () => setTab(key) }, key === 'chat' ? 'Chat 1:1' : key === 'config' ? 'Configuração' : key === 'memory' ? 'Memória' : key === 'routines' ? 'Rotinas' : 'Biblioteca'))
         ),
-        tab === 'routines' ? h(BotRoutines, { store, bot }) : tab === 'chat' ? h(ChatThread, {
+        tab === 'routines' ? h(BotRoutines, { store, bot }) : tab === 'chat' ? h('div', { className: 'bots-chatpane' }, h(ExecutionPanel, { store, bot, execution: state.executions?.[bot.id] }), h(ChatThread, {
           messages,
           botMap,
           typing,
@@ -2382,7 +2462,7 @@ window.__ModuleLoader__.load({
             onSave: (patch) => store.api(`bots/${bot.id}`, patch).catch(() => {}),
             onOpenConfig: () => setTab('config')
           }
-        }) : tab === 'config' ? h(BotConfig, { store, bot, onChanged: () => {} }) : tab === 'memory' ? h(BotMemory, { store, bot }) : h(LibraryPanel, { messages, title: bot.name }),
+        })) : tab === 'config' ? h(BotConfig, { store, bot, onChanged: () => {} }) : tab === 'memory' ? h(BotMemory, { store, bot }) : h(LibraryPanel, { messages, title: bot.name }),
         confirm ? h(ConfirmModal, {
           title: 'Apagar bot',
           text: `Apagar ${bot.name}? O histórico do chat some e ele sai dos grupos.`,

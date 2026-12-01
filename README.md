@@ -20,8 +20,13 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.8.2
+## Novidades 1.8.3
 
+- **conversa durante execução**: a mensagem é confirmada, a tarefa segue em background e novas mensagens são respondidas sem entrar na mesma fila de ferramentas;
+- **orientações persistentes**: mensagens que não são perguntas de status entram como guidance no turno ativo e são consumidas no próximo passo;
+- **painel de execução persistente** no chat com fase, atividade, heartbeat, jobs delegados e histórico expansível;
+- **reconciliação após reload/reconexão**: bootstrap e SSE usam o journal, não apenas o estado em memória do navegador;
+- **heartbeat e detecção de estado obsoleto**;
 - **auto aprendizado por bot**: erros de ferramentas, JSON inválido, ferramenta desconhecida e falhas de turno viram memórias deduplicadas e entram no prompt seguinte;
 - checkbox **Auto aprendizado** na configuração do bot (novos bots começam desligados);
 - limites `maxSteps`, tokens/hora e tokens/dia com **0 = ilimitado**;
@@ -139,16 +144,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.2.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.3.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.2.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.3.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.8.2.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.8.3.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
@@ -177,6 +182,14 @@ Se `display` estiver configurado, ele se anexa a esse `DISPLAY`. O mouse/teclado
 são enviados por `xdotool`; a tela é capturada por `import` (ImageMagick) com single-flight. O Chrome
 é `browserCommand`, depois `DSH_BOTS_BROWSER`/`CHROME_PATH`, o Chrome do OpenClaw
 em `~/.openclaw/...` quando existir, ou `google-chrome`.
+
+## Conversa contínua
+
+Uma mensagem nova com uma execução ativa não entra na fila do turno principal. Ela é respondida pela lane conversacional (sem ferramentas) e, quando é uma orientação, fica registrada como `guidance` do turno em andamento. O runner consome essa orientação no próximo passo, sem cancelar, reiniciar ou duplicar a tarefa.
+
+A confirmação inicial é um ack após ~1,2 s, para não poluir conversas rápidas. O painel acima do chat mostra a execução persistida: atividade, fase, heartbeat, jobs delegados, stale e timeline. Após reload, o frontend busca `executions` no bootstrap e reconcilia o estado com o journal. Mensagens de controle explícitas (`pare`, `pause`, `cancele`) têm efeito imediato e não são silenciosas.
+
+Limitação atual: um pedido realmente independente enviado durante a execução entra como orientação/contexto; ele não abre automaticamente uma segunda execução paralela do mesmo bot.
 
 ## Auto aprendizado
 

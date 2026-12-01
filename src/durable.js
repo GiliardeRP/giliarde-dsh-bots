@@ -153,12 +153,53 @@ export class DurableRuntime {
       cancelReason: null,
       error: null,
       checkpoint: null,
+      activity: { phase: 'queued', label: 'Na fila', detail: null, tool: null, updatedAt: now(), heartbeatAt: now() },
+      guidance: [],
       meta
     }
     this.state.turns[turn.id] = turn
     this.prune()
     this.scheduleSave()
     return turn
+  }
+
+  updateActivity(id, activity = {}) {
+    const turn = this.state.turns[id]
+    if (!turn) return null
+    turn.activity = {
+      ...(turn.activity ?? {}),
+      ...clean(activity),
+      updatedAt: now(),
+      heartbeatAt: now()
+    }
+    turn.updatedAt = now()
+    this.scheduleSave()
+    return turn
+  }
+
+  addGuidance(id, text) {
+    const turn = this.state.turns[id]
+    if (!turn) return null
+    const guidance = { id: uid('guide'), text: truncate(text, 2000), at: now() }
+    if (!Array.isArray(turn.guidance)) turn.guidance = []
+    turn.guidance.push(guidance)
+    turn.updatedAt = now()
+    this.scheduleSave()
+    return guidance
+  }
+
+  takeGuidance(id) {
+    const turn = this.state.turns[id]
+    if (!turn || !Array.isArray(turn.guidance) || turn.guidance.length === 0) return []
+    const list = turn.guidance.splice(0)
+    turn.updatedAt = now()
+    this.scheduleSave()
+    return list
+  }
+
+  activeTurn(botId) {
+    const turns = Object.values(this.state.turns).filter((turn) => turn.botId === botId && ['running', 'queued'].includes(turn.status))
+    return turns.sort((a, b) => (b.startedAt ?? b.createdAt) - (a.startedAt ?? a.createdAt))[0] ?? null
   }
 
   getTurn(id) {
@@ -303,6 +344,7 @@ export class DurableRuntime {
     for (const turn of Object.values(this.state.turns)) {
       if (turn.status === 'running') {
         turn.status = 'interrupted'
+        turn.activity = { ...(turn.activity ?? {}), phase: 'interrupted', label: 'Interrompido', updatedAt: now(), heartbeatAt: now() }
         turn.error = turn.error ?? 'processo interrompido'
         turn.endedAt = turn.endedAt ?? now()
         turn.updatedAt = now()

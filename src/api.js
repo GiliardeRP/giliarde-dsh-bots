@@ -237,6 +237,10 @@ export class BotsApi {
       if (pathname === '/bots-api/desktop/stream') return this.handleDesktopStream(req, res)
       if (req.method === 'GET' && pathname === '/bots-api/bootstrap') return sendJson(res, 200, await this.bootstrap())
       if (req.method === 'GET' && pathname === '/bots-api/desktop') return sendJson(res, 200, { desktop: this.desktop.state(), kill: this.runner.killSwitch })
+      if (req.method === 'GET' && pathname === '/bots-api/executions') {
+        const executions = Object.fromEntries(this.store.listBots().map((bot) => [bot.id, this.runner.getExecution(bot.id)]).filter(([, execution]) => execution))
+        return sendJson(res, 200, { ok: true, executions })
+      }
       if (req.method === 'GET' && pathname === '/bots-api/runtime/events') {
         return sendJson(res, 200, {
           ok: true,
@@ -408,6 +412,7 @@ export class BotsApi {
       ok: true,
       at: now(),
       bots: bots.map((bot) => ({ ...publicBot(bot, this.runner), memoryCount: this.store.getMemories(bot.id).length })),
+      executions: Object.fromEntries(bots.map((bot) => [bot.id, this.runner.getExecution(bot.id)]).filter(([, execution]) => execution)),
       groups: groups.map(publicGroup),
       messages,
       statuses: this.runner.statusMap(),
@@ -766,6 +771,11 @@ export class BotsApi {
       this.broadcast({ type: 'message', message: report })
       return sendJson(res, 200, { ok: true, message: human, status: report })
     }
+    const execution = this.runner.getExecution(bot.id)
+    if (execution) {
+      void this.runner.converseWhileBusy(bot, { text, chatKey }).catch(() => {})
+      return sendJson(res, 200, { ok: true, message: human, conversation: true, execution })
+    }
     void this.runDirect(bot, text, chatKey, attachments)
     return sendJson(res, 200, { ok: true, message: human })
   }
@@ -850,6 +860,7 @@ Agora responda ao humano como ${bot.name}. Confirme que falou com ${answers.map(
       return
     }
     this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
+    let ackTimer = null
     try {
       const history = this.store.getMessages(chatKey, 24)
         .map((message) => `${message.author.type === 'human' ? 'Humano' : bot.name}: ${message.text}${message.attachments?.length ? ` [anexos: ${message.attachments.map((item) => item.name).join(', ')}]` : ''}`)
@@ -859,7 +870,24 @@ HISTÓRICO RECENTE:
 ${history}${this.attachmentPrompt(attachments)}
 
 Responda à mensagem mais recente do humano com naturalidade e personalidade. Use ferramentas quando precisar. Se usar o computador, relate o que fez e o que viu.`
-      const result = await this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct' })
+      const executionTurn = this.durable?.createTurn({
+        botId: bot.id,
+        kind: 'direct',
+        chatKey,
+        prompt,
+        meta: { source: 'direct' }
+      })
+      const resultPromise = this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct', turnId: executionTurn?.id ?? null })
+      if (executionTurn?.id) {
+        ackTimer = setTimeout(() => {
+          const active = this.runner.getExecution(bot.id)
+          if (active?.executionId === executionTurn.id) {
+            void this.runner.acknowledgeExecution(bot, { text, chatKey, turnId: executionTurn.id }).catch(() => {})
+          }
+        }, 1200)
+        ackTimer.unref?.()
+      }
+      const result = await resultPromise
       if (result?.stopped) {
         const message = this.store.addMessage(defaultMessage({
           chatKey,
@@ -879,7 +907,7 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
         author: { type: 'bot', id: bot.id, name: bot.name },
         text: redact(textOut),
         attachments: outAttachments,
-        meta: { turnId: result.turnId, usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
+        meta: { turnId: result.turnId, executionId: result.turnId, usage: result.usage, toolCalls: result.toolCalls, trace: result.trace }
       }))
       this.broadcast({ type: 'message', message })
     } catch (error) {
@@ -892,6 +920,7 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
       }))
       this.broadcast({ type: 'message', message })
     } finally {
+      if (ackTimer) clearTimeout(ackTimer)
       this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
     }
   }

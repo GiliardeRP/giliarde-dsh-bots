@@ -50,6 +50,7 @@ export class BotRunner {
     this.cancelRequests = new Map()
     this.jobPromises = new Map()
     this.jobControllers = new Map()
+    this.chatChains = new Map()
     this.jobSignals = new Map()
     this.leases = new Map()
     this.artifacts = new Map()
@@ -282,6 +283,7 @@ export class BotRunner {
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
     if (risk && bot.permissionLevel !== 'root') {
+      if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Aguardando aprovação humana', detail: `${tool.name}: ${risk}`, tool: tool.name })
       const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId, replaySafe: tool.replaySafe === true })
       if (!approved) return { content: [{ type: 'text', text: `Ação "${tool.name}" exige confirmação do humano e foi negada.` }], isError: true }
     }
@@ -460,6 +462,39 @@ export class BotRunner {
     return count
   }
 
+  activity(turn, activity) {
+    if (!turn?.id) return null
+    this.durable?.updateActivity(turn.id, activity)
+    this.emit({ type: 'execution.updated', botId: turn.botId, execution: this.executionSnapshot(turn.botId) })
+    return activity
+  }
+
+  executionSnapshot(botId) {
+    const active = this.durable?.activeTurn(botId)
+    if (!active) return null
+    const jobs = (this.durable?.listJobs({ limit: 200 }) ?? [])
+      .filter((job) => job.parentTurnId === active.id || job.turnId === active.id || job.fromBotId === botId || job.toBotId === botId)
+      .slice(0, 20)
+      .map((job) => ({ id: job.id, fromName: job.fromName, toName: job.toName, status: job.status, continuationStatus: job.continuationStatus, createdAt: job.createdAt, updatedAt: job.updatedAt, result: job.result ? truncate(job.result, 300) : null, error: job.error }))
+    const heartbeatAt = active.activity?.heartbeatAt ?? active.updatedAt ?? active.createdAt
+    const waiting = ['approval', 'waiting_job'].includes(active.activity?.phase)
+    return {
+      executionId: active.id,
+      botId,
+      status: active.status,
+      phase: active.activity?.phase ?? active.status,
+      label: active.activity?.label ?? 'Executando',
+      detail: active.activity?.detail ?? null,
+      tool: active.activity?.tool ?? null,
+      startedAt: active.startedAt ?? active.createdAt,
+      heartbeatAt,
+      stale: active.status === 'running' && !waiting && now() - Number(heartbeatAt) > (Number(this.config.executionStaleMs) || 120000),
+      step: active.step ?? 0,
+      queued: active.status === 'queued',
+      jobs
+    }
+  }
+
   recordEvent(type, { turnId = null, jobId = null, approvalId = null, data = {} } = {}) {
     this.durable?.appendEvent({ type, turnId, jobId, approvalId, data })
   }
@@ -527,6 +562,7 @@ export class BotRunner {
     this.stoppedTurns.delete(bot.id)
     this.turnStartedAt.set(bot.id, now())
     this.durable?.updateTurn(turn.id, { status: 'running', startedAt: turn.startedAt ?? now(), deadlineAt })
+    this.activity(turn, { phase: 'thinking', label: 'Interpretando pedido', detail: null, tool: null })
     this.recordEvent('turn.started', { turnId: turn.id, jobId: turn.jobId, data: { resume: Boolean(checkpoint), forceResume } })
     this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
     if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, { status: 'running', startedAt: now(), turnId: turn.id })
@@ -619,8 +655,18 @@ export class BotRunner {
       }
       while (steps < maxSteps) {
         if (controller.signal.aborted) throw controller.signal.reason ?? new Error('turno cancelado')
+        const guidance = this.durable?.takeGuidance(turn.id) ?? []
+        if (guidance.length > 0) {
+          messages.push({
+            role: 'user',
+            content: [{ type: 'text', text: `NOVA ORIENTAÇÃO DO HUMANO DURANTE A EXECUÇÃO (incorpore sem reiniciar o trabalho):\n${guidance.map((item) => `- ${item.text}`).join('\n')}` }]
+          })
+          this.activity(turn, { phase: 'thinking', label: 'Incorporando nova orientação', detail: guidance.map((item) => item.text).join(' ').slice(0, 180), tool: null })
+          saveCheckpoint('between_steps')
+        }
         if (this.killSwitch) throw new Error('kill switch ativo')
         if (bot.paused) throw new Error('bot pausado')
+        this.activity(turn, { phase: 'thinking', label: 'Planejando próxima etapa', detail: null, tool: null })
         const modelStart = now()
         const result = await this.callModel({ bot, system, messages, tools: toolList, signal: controller.signal })
         traceLlmCalls += 1
@@ -709,11 +755,13 @@ export class BotRunner {
           toolInFlight = true
           toolLedger[call.id] = { status: 'in_flight', name: call.name, replaySafe: tool.replaySafe === true, args, startedAt: now() }
           saveCheckpoint('tool_in_flight', { id: call.id, name: call.name, args, replaySafe: tool.replaySafe === true }, { previousMessages: messagesBeforeCall })
+          this.activity(turn, { phase: 'tool', label: `Executando ${call.name}`, detail: redact(truncate(JSON.stringify(args), 180)), tool: call.name })
           this.recordEvent('tool.intent', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, replaySafe: tool.replaySafe === true } })
           const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id)
           if (!controller.signal.aborted) toolInFlight = false
           toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: tool.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
           this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), replaySafe: tool.replaySafe === true } })
+          this.activity(turn, { phase: 'thinking', label: 'Processando resultado', detail: call.name, tool: call.name })
           if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
           traceToolCalls += 1
           if (outcome.isError) traceErrors += 1
@@ -783,6 +831,7 @@ export class BotRunner {
         trace: completed.trace,
         step: steps
       })
+      this.activity(turn, { phase: 'completed', label: 'Tarefa concluída', detail: null, tool: null })
       this.recordEvent('turn.completed', { turnId: turn.id, jobId: turn.jobId, data: { step: steps, toolCalls: traceToolCalls } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
@@ -814,6 +863,7 @@ export class BotRunner {
         step: steps
       })
       if (!cancelled && !interrupted) this.learnFromError(bot, { error: message, stage: 'turn', turnId: turn.id })
+      this.activity(turn, { phase: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed', label: cancelled ? 'Cancelado' : interrupted ? 'Interrompido' : 'Falhou', detail: truncate(message, 180), tool: null })
       this.recordEvent(cancelled ? 'turn.cancelled' : interrupted ? 'turn.interrupted' : 'turn.failed', { turnId: turn.id, jobId: turn.jobId, data: { error: truncate(message, 500), step: steps } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
@@ -887,6 +937,106 @@ export class BotRunner {
     return bot
   }
 
+  getExecution(botId) {
+    return this.executionSnapshot(botId)
+  }
+
+  async acknowledgeExecution(bot, { text, chatKey, turnId }) {
+    const message = this.store.addMessage(defaultMessage({
+      chatKey,
+      botId: bot.id,
+      author: { type: 'bot', id: bot.id, name: bot.name },
+      text: `Entendi. Vou executar isso em segundo plano: "${truncate(String(text ?? '').replace(/\s+/gu, ' ').trim(), 180)}". Primeiro passo: organizar o pedido e verificar o que já existe.\n\nPode continuar conversando enquanto eu trabalho.`,
+      meta: { ack: true, executionId: turnId, kind: 'execution-ack' }
+    }))
+    this.emit({ type: 'message', message })
+    return message
+  }
+
+  async converseWhileBusy(bot, { text, chatKey }) {
+    const previous = this.chatChains.get(bot.id) ?? Promise.resolve()
+    const task = previous.catch(() => {}).then(() => this._converseWhileBusy(bot, { text, chatKey }))
+    const wrapped = task.finally(() => {
+      if (this.chatChains.get(bot.id) === wrapped) this.chatChains.delete(bot.id)
+    }).catch(() => {})
+    this.chatChains.set(bot.id, wrapped)
+    return task
+  }
+
+  async _converseWhileBusy(bot, { text, chatKey }) {
+    const execution = this.executionSnapshot(bot.id)
+    if (!execution) {
+      this.emit({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
+      return null
+    }
+    const command = String(text ?? '').trim()
+    if (/^(pare|parar|pausa|pausar|cancele|cancelar|interrompa|interromper)\b/iu.test(command)) {
+      const pause = /pausa|pausar/iu.test(command)
+      if (pause) this.pauseBot(bot.id)
+      else this.stopTurn(bot.id)
+      const message = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: pause ? 'Pausei a execução. Quando quiser, use Retomar bot.' : 'Parei a execução atual. O histórico e o checkpoint foram preservados.',
+        meta: { conversation: true, executionId: execution.executionId, control: pause ? 'pause' : 'stop' }
+      }))
+      this.emit({ type: 'message', message })
+      return message
+    }
+    // Perguntas de status não alteram a execução; orientações são enfileiradas
+    // no próprio turno e consumidas no próximo passo do runner.
+    const isStatus = /\b(status|andamento|como está|o que está|que horas|quanto falta|entendeu|progresso)\b/iu.test(command) || /\?\s*$/u.test(command)
+    if (!isStatus) this.durable?.addGuidance(execution.executionId, command)
+    const jobs = execution.jobs ?? []
+    const snapshot = [
+      `Execução ${execution.executionId}: ${execution.status} / ${execution.phase}`,
+      `Atividade: ${execution.label}${execution.detail ? ` — ${execution.detail}` : ''}`,
+      `Iniciada em ${new Date(execution.startedAt).toLocaleString('pt-BR')}; passo ${execution.step}${execution.stale ? '; SEM HEARTBEAT RECENTE' : ''}.`,
+      jobs.length ? `Jobs: ${jobs.map((job) => `${job.fromName} → ${job.toName}: ${job.status}${job.result ? ` — ${job.result}` : ''}`).join(' | ')}` : 'Nenhum job delegado ainda.',
+      isStatus ? 'O humano fez uma pergunta de status.' : 'O humano enviou uma orientação; ela foi anotada para o próximo passo.'
+    ].join('\n')
+    const history = this.store.getMessages(chatKey, 20)
+      .map((message) => `${message.author.type === 'human' ? 'Humano' : message.author.name}: ${message.text}`)
+      .join('\n')
+    const system = `${this.systemPrompt(bot, 'conversation')}\n\nVOCÊ ESTÁ CONVERSANDO ENQUANTO UMA TAREFA RODA EM SEGUNDO PLANO.\n${snapshot}\n\nResponda ao humano agora, em 1 a 3 frases. Não chame ferramentas, não reinicie a tarefa, não invente progresso. Se for orientação, confirme que ela foi anotada. Se for pergunta, responda com o estado real acima.`
+    try {
+      this.emit({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
+      const result = await this.callModel({
+        bot,
+        system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: `HISTÓRICO RECENTE:\n${history}\n\nÚLTIMA MENSAGEM DO HUMANO:\n${command}` }] }],
+        tools: [],
+        signal: null
+      })
+      this.addUsage(bot, result.usage)
+      this.checkBudget(bot)
+      const out = String(result.text ?? '').trim()
+      if (!out) return null
+      const message = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: redact(out),
+        meta: { conversation: true, executionId: execution.executionId, usage: result.usage, statusAnswer: isStatus }
+      }))
+      this.emit({ type: 'message', message })
+      return message
+    } catch (error) {
+      const message = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'system', id: 'system', name: 'Sistema' },
+        text: `Não consegui responder agora (${error instanceof Error ? error.message : String(error)}). A execução em segundo plano continua.`,
+        meta: { conversation: true, executionId: execution.executionId, conversationError: true }
+      }))
+      this.emit({ type: 'message', message })
+      return message
+    } finally {
+      this.emit({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
+    }
+  }
+
   async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
@@ -916,6 +1066,7 @@ export class BotRunner {
       wait: Boolean(wait),
       parentTurnId
     })
+    if (parentTurnId) this.activity(this.durable?.getTurn(parentTurnId), { phase: 'waiting_job', label: `Aguardando ${toBot.name}`, detail: `job ${job.id}`, tool: 'send_bot_message' })
     this.recordEvent('job.queued', { jobId: job.id, turnId: parentTurnId, data: { fromBotId: fromBot.id, toBotId: toBot.id, wait: Boolean(wait) } })
     this.emit({ type: 'interbot.message', message })
     const controller = new AbortController()
@@ -979,6 +1130,7 @@ export class BotRunner {
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: 0 } })
       }
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
+      if (job.parentTurnId) this.activity(this.durable?.getTurn(job.parentTurnId), { phase: 'thinking', label: `Resultado de ${job.toName} recebido`, detail: null, tool: null })
       void this.maybeContinueJob(this.getJob(job.id))
       return reply
     } catch (error) {

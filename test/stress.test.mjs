@@ -245,3 +245,55 @@ test('auto aprendizado desligado não registra nada', async () => {
   assert.equal(store.getMemories(b.id).filter((m) => m.source === 'auto-learn').length, 0)
   await durable.close(); await fs.rm(root, { recursive: true, force: true })
 })
+
+test('conversa durante execução responde sem reiniciar e registra orientação', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Conversa')
+  let mainStartedResolve
+  const mainStarted = new Promise((resolve) => { mainStartedResolve = resolve })
+  const ctx = { llm: { async *stream(options) {
+    if (String(options.system ?? '').includes('VOCÊ ESTÁ CONVERSANDO')) {
+      yield { type: 'block-end', block: { type: 'text', text: 'Estou executando a etapa atual; a tarefa continua.' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    mainStartedResolve()
+    await new Promise((resolve, reject) => {
+      options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+    })
+    yield { type: 'block-end', block: { type: 'text', text: 'fim' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const running = r.runTurn(b, { prompt: 'produza o vídeo', chatKey: chatKeyForBot(b.id) }).catch((error) => error)
+  await Promise.race([mainStarted, new Promise((resolve) => setTimeout(resolve, 1000))])
+  const exec = r.getExecution(b.id)
+  assert.ok(exec)
+  const turnId = exec.executionId
+  const answer = await r.converseWhileBusy(b, { text: 'Você entendeu?', chatKey: chatKeyForBot(b.id) })
+  assert.match(answer.text, /tarefa continua/i)
+  assert.equal(r.getExecution(b.id).executionId, turnId, 'conversa não pode criar outra execução')
+  await r.converseWhileBusy(b, { text: 'Mude a cor para azul', chatKey: chatKeyForBot(b.id) })
+  assert.equal(durable.getTurn(turnId).guidance.length, 1, 'orientação deve ficar no turno principal')
+  assert.equal(r.getExecution(b.id).executionId, turnId)
+  r.stopTurn(b.id)
+  await running
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('estado de execução e heartbeat sobrevivem a novo load e detectam travamento', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Heartbeat')
+  const turn = durable.createTurn({ botId: b.id, kind: 'direct', chatKey: chatKeyForBot(b.id), prompt: 'longo' })
+  durable.updateTurn(turn.id, { status: 'running', startedAt: Date.now() - 60000, deadlineAt: Date.now() + 60000 })
+  durable.updateActivity(turn.id, { phase: 'tool', label: 'Executando bash', tool: 'bash' })
+  turn.activity.heartbeatAt = Date.now() - 300000
+  await durable.flush()
+  const reloaded = new DurableRuntime(root); await reloaded.load()
+  const active = reloaded.activeTurn(b.id)
+  assert.equal(active.id, turn.id)
+  assert.ok(active.activity?.heartbeatAt)
+  const r2 = runner(store, reloaded, echoCtx())
+  assert.equal(r2.getExecution(b.id).stale, true)
+  await reloaded.close(); await fs.rm(root, { recursive: true, force: true })
+})
