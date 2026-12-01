@@ -473,7 +473,7 @@ export class BotRunner {
     const active = this.durable?.activeTurn(botId)
     if (!active) return null
     const jobs = (this.durable?.listJobs({ limit: 200 }) ?? [])
-      .filter((job) => job.parentTurnId === active.id || job.turnId === active.id || job.fromBotId === botId || job.toBotId === botId)
+      .filter((job) => job.parentTurnId === active.id || job.turnId === active.id || ((job.fromBotId === botId || job.toBotId === botId) && Number(job.updatedAt ?? job.createdAt) >= Number(active.startedAt ?? active.createdAt)))
       .slice(0, 20)
       .map((job) => ({ id: job.id, fromName: job.fromName, toName: job.toName, status: job.status, continuationStatus: job.continuationStatus, createdAt: job.createdAt, updatedAt: job.updatedAt, result: job.result ? truncate(job.result, 300) : null, error: job.error }))
     const heartbeatAt = active.activity?.heartbeatAt ?? active.updatedAt ?? active.createdAt
@@ -996,10 +996,12 @@ export class BotRunner {
       jobs.length ? `Jobs: ${jobs.map((job) => `${job.fromName} → ${job.toName}: ${job.status}${job.result ? ` — ${job.result}` : ''}`).join(' | ')}` : 'Nenhum job delegado ainda.',
       isStatus ? 'O humano fez uma pergunta de status.' : 'O humano enviou uma orientação; ela foi anotada para o próximo passo.'
     ].join('\n')
-    const history = this.store.getMessages(chatKey, 20)
+    const history = this.store.getMessages(chatKey, 10)
       .map((message) => `${message.author.type === 'human' ? 'Humano' : message.author.name}: ${message.text}`)
       .join('\n')
-    const system = `${this.systemPrompt(bot, 'conversation')}\n\nVOCÊ ESTÁ CONVERSANDO ENQUANTO UMA TAREFA RODA EM SEGUNDO PLANO.\n${snapshot}\n\nResponda ao humano agora, em 1 a 3 frases. Não chame ferramentas, não reinicie a tarefa, não invente progresso. Se for orientação, confirme que ela foi anotada. Se for pergunta, responda com o estado real acima.`
+    // Prompt compacto de propósito: a lane conversacional não carrega todas as
+    // ferramentas/memórias do turno principal e não pode falhar por contexto.
+    const system = `Você é ${bot.name}, um bot do DSH. Responda em português do Brasil, direto, em 1 a 3 frases.\n\n${bot.personality ? `PERSONALIDADE (resumo): ${String(bot.personality).slice(0, 1200)}\n\n` : ''}VOCÊ ESTÁ CONVERSANDO ENQUANTO UMA TAREFA RODA EM SEGUNDO PLANO.\n${snapshot}\n\nResponda ao humano agora. Não chame ferramentas, não reinicie a tarefa, não invente progresso. Se for orientação, confirme que ela foi anotada. Se for pergunta, responda com o estado real acima.`
     try {
       this.emit({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
       const result = await this.callModel({
@@ -1023,12 +1025,18 @@ export class BotRunner {
       this.emit({ type: 'message', message })
       return message
     } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error)
+      const fallback = isStatus
+        ? `Sim, a execução continua. Agora: ${execution.label}${execution.detail ? ` — ${execution.detail}` : ''}.${jobs.length ? ` Jobs recentes: ${jobs.slice(0, 4).map((job) => `${job.toName}: ${job.status}`).join(', ')}.` : ''}`
+        : `Anotei sua orientação. A execução continua; vou incorporá-la no próximo passo.`
+      this.recordEvent('conversation.failed', { turnId: execution.executionId, data: { error: truncate(raw, 300) } })
+      this.store.addAudit({ kind: 'conversation-error', botId: bot.id, turnId: execution.executionId, tool: 'conversation', args: { text: truncate(command, 200) }, risk: null, result: truncate(raw, 300) })
       const message = this.store.addMessage(defaultMessage({
         chatKey,
         botId: bot.id,
-        author: { type: 'system', id: 'system', name: 'Sistema' },
-        text: `Não consegui responder agora (${error instanceof Error ? error.message : String(error)}). A execução em segundo plano continua.`,
-        meta: { conversation: true, executionId: execution.executionId, conversationError: true }
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: fallback,
+        meta: { conversation: true, executionId: execution.executionId, conversationError: true, fallback: true }
       }))
       this.emit({ type: 'message', message })
       return message

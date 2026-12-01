@@ -297,3 +297,28 @@ test('estado de execução e heartbeat sobrevivem a novo load e detectam travame
   assert.equal(r2.getExecution(b.id).stale, true)
   await reloaded.close(); await fs.rm(root, { recursive: true, force: true })
 })
+
+test('falha da conversa cai em resposta real de status e não derruba a tarefa', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Conversa Falha')
+  let mainStartedResolve
+  const mainStarted = new Promise((resolve) => { mainStartedResolve = resolve })
+  const ctx = { llm: { async *stream(options) {
+    if (String(options.system ?? '').includes('CONVERSANDO')) throw new Error('modelo indisponível')
+    mainStartedResolve()
+    await new Promise((resolve, reject) => options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+    yield { type: 'block-end', block: { type: 'text', text: 'fim' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const running = r.runTurn(b, { prompt: 'tarefa', chatKey: chatKeyForBot(b.id) }).catch((error) => error)
+  await Promise.race([mainStarted, new Promise((resolve) => setTimeout(resolve, 1000))])
+  const before = r.getExecution(b.id)
+  const answer = await r.converseWhileBusy(b, { text: 'Você ainda está fazendo?', chatKey: chatKeyForBot(b.id) })
+  assert.match(answer.text, /execução continua/i)
+  assert.equal(r.getExecution(b.id).executionId, before.executionId)
+  assert.ok(store.state.audit.some((entry) => entry.kind === 'conversation-error'))
+  r.stopTurn(b.id)
+  await running
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})

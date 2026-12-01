@@ -20,8 +20,10 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.8.3
+## Novidades 1.8.4
 
+- **fallback de conversa**: se o modelo falhar durante uma pergunta de status, o bot responde com o estado real do runtime em vez de “falha do modelo”;
+- **prompt conversacional compacto** para não competir em contexto com a execução principal;
 - **conversa durante execução**: a mensagem é confirmada, a tarefa segue em background e novas mensagens são respondidas sem entrar na mesma fila de ferramentas;
 - **orientações persistentes**: mensagens que não são perguntas de status entram como guidance no turno ativo e são consumidas no próximo passo;
 - **painel de execução persistente** no chat com fase, atividade, heartbeat, jobs delegados e histórico expansível;
@@ -144,16 +146,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.3.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.4.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.3.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.4.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.8.3.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.8.4.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
