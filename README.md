@@ -20,8 +20,13 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.8.10
+## Novidades 1.9.1
 
+- **servidor MCP nativo** em `/bots-api/mcp`, com autenticação Bearer, credenciais por cliente, permissões por bot/ferramenta, rate limit e auditoria;
+- ferramentas MCP para listar/consultar bots, enviar mensagens, iniciar tarefas, acompanhar execuções/jobs, orientar e cancelar;
+- recursos de bots e conversas; prompts para Atlas e Radar;
+- tarefas MCP usam o mesmo runtime/journal da interface web;
+- aba **MCP** para ativar, gerar/revogar credenciais e copiar configuração;
 - **status consolidado**: removido o chip duplicado do cabeçalho; ficam o status da barra esquerda e a linha viva do chat;
 - **linha de status persistente** mesmo após reload: deriva do status/execução, não só de eventos SSE;
 - **“pare tudo” reconhecido** como controle explícito, cancelando as execuções e sem virar orientação;
@@ -159,16 +164,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.8.10.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.9.1.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.8.10.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.9.1.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.8.10.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.9.1.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
@@ -217,6 +222,33 @@ Quando `autoLearn` está ligado no bot, cada erro observável gera uma memória 
 - as últimas lições automáticas entram no system prompt junto das memórias manuais.
 
 Cancelamentos humanos, unload, kill switch e bot pausado não viram lição. O aprendizado é uma instrução persistente; não é uma garantia de que o modelo nunca repetirá o erro.
+
+## MCP
+
+Documentação completa: [`docs/MCP.md`](docs/MCP.md).
+
+Ative na aba **MCP**, gere uma credencial e use o endpoint:
+
+```text
+http://SEU_HOST:3080/bots-api/mcp
+Authorization: Bearer mcp_...
+```
+
+O cliente vê apenas os bots/ferramentas permitidos. `send_message` retorna imediatamente `executionId` e `conversationId`; o trabalho roda em background no mesmo runtime dos bots. Use `get_execution`, `get_job`, `list_jobs`, `send_guidance`, `get_messages`, `get_result` e `cancel_execution`. Conversas MCP são isoladas por cliente; execuções da interface web também podem ser consultadas para bots permitidos. O servidor não expõe shell, arquivos ou administração.
+
+Exemplo Claude Desktop (via `mcp-remote`):
+
+```json
+{
+  "mcpServers": {
+    "dsh-bots": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://SEU_HOST:3080/bots-api/mcp",
+        "--header", "Authorization: Bearer SEU_TOKEN"]
+    }
+  }
+}
+```
 
 ## Proteção da configuração entre bots
 

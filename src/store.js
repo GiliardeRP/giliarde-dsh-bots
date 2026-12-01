@@ -17,6 +17,7 @@ function defaultState() {
     routines: {},
     interbot: [],
     uploads: {},
+    mcp: { enabled: false, clients: [], conversations: {} },
     settings: {
       maxAudit: 4000,
       maxActions: 4000,
@@ -168,6 +169,7 @@ export class BotsStore {
         routines: stored.routines ?? {},
         interbot: Array.isArray(stored.interbot) ? stored.interbot : [],
         uploads: stored.uploads ?? {},
+        mcp: stored.mcp ?? { enabled: false, clients: [], conversations: {} },
         settings: { ...defaultState().settings, ...(stored.settings ?? {}) }
       }
     }

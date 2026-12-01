@@ -1352,26 +1352,30 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     this.emit({ type: 'desktop.released', botId, reason })
   }
 
-  cancelTurn(botId, reason = 'cancelado pelo humano') {
+  cancelTurn(botId, reason = 'cancelado pelo humano', turnId = null) {
     let active = false
-    const controller = this.controllers.get(botId)
-    if (controller) {
-      active = true
-      try { controller.abort(new Error(reason)) } catch {}
-    }
     const activeItem = this.activeRuns.get(botId)
-    if (activeItem?.run) {
-      activeItem.run.cancelReason = reason
-      this.durable?.updateTurn(activeItem.run.id, { cancelReason: reason })
+    const activeMatches = !turnId || activeItem?.run?.id === turnId
+    if (activeMatches) {
+      const controller = this.controllers.get(botId)
+      if (controller) {
+        active = true
+        try { controller.abort(new Error(reason)) } catch {}
+      }
+      if (activeItem?.run) {
+        activeItem.run.cancelReason = reason
+        this.durable?.updateTurn(activeItem.run.id, { cancelReason: reason })
+      }
     }
     const queue = this.queues.get(botId) ?? []
-    for (const item of queue.splice(0)) {
-      if (item.run) {
-        this.durable?.updateTurn(item.run.id, { status: 'cancelled', cancelReason: reason, endedAt: now() })
-      }
+    const kept = []
+    for (const item of queue) {
+      const matches = !turnId || item.run?.id === turnId
+      if (!matches) { kept.push(item); continue }
+      if (item.run) this.durable?.updateTurn(item.run.id, { status: 'cancelled', cancelReason: reason, endedAt: now() })
       try { item.reject(Object.assign(new Error(reason), { code: 'CANCELLED' })) } catch {}
     }
-    this.queues.set(botId, [])
+    this.queues.set(botId, kept)
     return active
   }
 

@@ -315,6 +315,7 @@ window.__ModuleLoader__.load({
 .bots-runtime{padding:16px}
 .bots-runtimegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .bots-runtimeevents{grid-column:1/-1;max-height:300px;overflow:auto}
+.bots-mcpform{max-width:900px;padding:16px}.bots-mcpcode{display:block;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--b-line);font-size:11px;overflow:auto}.bots-mcpsecret{margin:10px 0;padding:10px;border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.07);border-radius:10px;display:flex;flex-direction:column;gap:6px}.bots-mcpsecret code{font-size:10px;word-break:break-all}.bots-mcpcclient{border-top:1px solid var(--b-line2);padding:8px 0}.bots-mcphelp{margin-top:12px;border-top:1px solid var(--b-line2);padding-top:10px;font-size:11px}.bots-mcphelp pre{background:rgba(255,255,255,.04);border:1px solid var(--b-line);border-radius:8px;padding:10px;overflow:auto;font-size:10px}
 .bots-runtimecol{background:rgba(255,255,255,.025);border:1px solid var(--b-line2);border-radius:12px;padding:10px;min-width:0}
 .bots-runtimecol h3{margin:0 0 8px;font-size:12px;color:#dbe7f5}
 .bots-runtimeitem{border-top:1px solid var(--b-line2);padding:7px 0;min-width:0}.bots-runtimeitem:first-of-type{border-top:0}
@@ -702,6 +703,7 @@ window.__ModuleLoader__.load({
         settings: {},
         runtime: { turns: [], jobs: [], approvals: [] },
         executions: {},
+        mcp: {},
         models: [],
         toolNames: [],
         typing: {},
@@ -777,6 +779,7 @@ window.__ModuleLoader__.load({
             settings: json.settings,
             runtime: json.runtime ?? { turns: [], jobs: [], approvals: [] },
             executions: json.executions ?? {},
+            mcp: json.mcp ?? {},
             models: json.models,
             toolNames: json.toolNames
           })
@@ -2172,6 +2175,79 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function McpPage({ store }) {
+      const state = useStore(store)
+      const [mcp, setMcp] = useState(state.mcp ?? {})
+      const [name, setName] = useState('')
+      const [botIds, setBotIds] = useState('*')
+      const [tools, setTools] = useState('*')
+      const [token, setToken] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      async function refresh() {
+        const response = await fetch('/bots-api/mcp/config', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+        const json = await response.json().catch(() => ({}))
+        if (json.mcp) setMcp(json.mcp)
+      }
+      useEffect(() => { void refresh() }, [])
+      async function toggle() {
+        setBusy(true); setError(null)
+        try {
+          const json = await store.api('mcp/config', { enabled: !mcp.enabled })
+          setMcp(json.mcp)
+        } catch (cause) { setError(cause.message) } finally { setBusy(false) }
+      }
+      async function create() {
+        if (!name.trim()) return
+        setBusy(true); setError(null); setToken(null)
+        try {
+          const json = await store.api('mcp/clients', {
+            name: name.trim(),
+            botIds: botIds.split(',').map((value) => value.trim()).filter(Boolean),
+            tools: tools.split(',').map((value) => value.trim()).filter(Boolean)
+          })
+          setToken(json.token); setMcp(json.mcp); setName('')
+        } catch (cause) { setError(cause.message) } finally { setBusy(false) }
+      }
+      async function revoke(id) {
+        setBusy(true); setError(null)
+        try { const json = await store.api(`mcp/clients/${id}/revoke`, {}); setMcp(json.mcp) } catch (cause) { setError(cause.message) } finally { setBusy(false) }
+      }
+      const endpoint = typeof window !== 'undefined' ? `${window.location.origin}/bots-api/mcp` : '/bots-api/mcp'
+      return h('div', { className: 'bots-scroll bots-mcp' },
+        h('div', { className: 'bots-lock' },
+          h(IconNetwork, { size: 18 }), h('strong', null, 'Servidor MCP'),
+          h('span', { className: 'bots-hint' }, mcp.enabled ? 'ativo' : 'desativado'),
+          h('div', { className: 'bots-spacer' }),
+          h('button', { className: cx('bots-btn sm', !mcp.enabled && 'primary'), onClick: toggle, disabled: busy }, mcp.enabled ? 'Desativar' : 'Ativar')
+        ),
+        h('div', { className: 'bots-form bots-mcpform' },
+          h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Endpoint'), h('code', { className: 'bots-mcpcode' }, endpoint)),
+          h('div', { className: 'bots-hint' }, 'Autenticação por Bearer token. Cada cliente vê apenas os bots e ferramentas permitidos; conversas MCP são isoladas por cliente.'),
+          error ? h('div', { className: 'bots-errorbox' }, error) : null,
+          h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Criar credencial de cliente'),
+            h('div', { className: 'bots-row' }, h('input', { className: 'bots-input', value: name, onChange: (e) => setName(e.target.value), placeholder: 'ex.: Claude Desktop' }), h('button', { className: 'bots-btn primary', onClick: create, disabled: busy || !name.trim() }, 'Gerar credencial')),
+            h('div', { className: 'bots-grid2' }, h('input', { className: 'bots-input', value: botIds, onChange: (e) => setBotIds(e.target.value), placeholder: 'bots: * ou id1,id2' }), h('input', { className: 'bots-input', value: tools, onChange: (e) => setTools(e.target.value), placeholder: 'tools: * ou list_bots,send_message' }))),
+          token ? h('div', { className: 'bots-mcpsecret' },
+            h('b', null, 'Copie agora — não será mostrado de novo'),
+            h('code', null, token),
+            h('div', { className: 'bots-hint' }, 'ex.: Authorization: Bearer <token>')
+          ) : null,
+          h('h3', null, 'Clientes'),
+          (mcp.clients ?? []).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum cliente conectado.') : (mcp.clients ?? []).map((client) => h('div', { key: client.id, className: 'bots-mcpcclient' },
+            h('div', { className: 'bots-runtimetop' }, h('b', null, client.name), h('span', { className: cx('bots-chip', client.revokedAt ? 'err' : 'ok') }, client.revokedAt ? 'revogado' : 'ativo')),
+            h('div', { className: 'bots-hint bots-mono' }, client.id),
+            h('div', { className: 'bots-hint' }, `bots: ${(client.botIds ?? []).join(', ')} · ferramentas: ${(client.tools ?? []).join(', ')} · ${client.lastUsedAt ? `usado ${new Date(client.lastUsedAt).toLocaleString('pt-BR')}` : 'nunca usado'}`),
+            !client.revokedAt ? h('button', { className: 'bots-btn sm danger', onClick: () => revoke(client.id), disabled: busy }, 'Revogar') : null
+          )),
+          h('div', { className: 'bots-mcphelp' },
+            h('b', null, 'Claude Desktop / cliente MCP remoto'),
+            h('pre', null, `{\n  "mcpServers": {\n    "dsh-bots": {\n      "command": "npx",\n      "args": [\n        "-y", "mcp-remote", "${endpoint}",\n        "--header", "Authorization: Bearer SEU_TOKEN"\n      ]\n    }\n  }\n}`)
+          )
+        )
+      )
+    }
+
     function RuntimePage({ store }) {
       const state = useStore(store)
       const [data, setData] = useState({ ...(state.runtime ?? {}), turns: state.runtime?.turns ?? [], jobs: state.runtime?.jobs ?? [], approvals: state.runtime?.approvals ?? [], events: [] })
@@ -2914,7 +2990,7 @@ window.__ModuleLoader__.load({
         ),
         state.kill ? h('div', { className: 'bots-killbar', style: { margin: '8px 16px 0' } }, h('strong', null, 'KILL SWITCH ATIVO'), h('span', null, 'todos os bots, grupos e o desktop estão parados.')) : null,
         h('div', { className: 'bots-tabs' },
-          [['bots', 'Bots', IconBot], ['groups', 'Grupos', IconGroup], ['network', 'Rede', IconNetwork], ['desktop', 'Desktop', IconScreen], ['audit', 'Auditoria', IconAudit], ['runtime', 'Runtime', IconTrace]].map(([key, label, icon]) => h('button', { key, className: cx('bots-tab', tab === key && 'active'), onClick: () => setTab(key) }, h(icon, { size: 14 }), label))
+          [['bots', 'Bots', IconBot], ['groups', 'Grupos', IconGroup], ['network', 'Rede', IconNetwork], ['desktop', 'Desktop', IconScreen], ['audit', 'Auditoria', IconAudit], ['runtime', 'Runtime', IconTrace], ['mcp', 'MCP', IconNetwork]].map(([key, label, icon]) => h('button', { key, className: cx('bots-tab', tab === key && 'active'), onClick: () => setTab(key) }, h(icon, { size: 14 }), label))
         ),
         state.error ? h('div', { className: 'bots-errorbox' }, state.error) : null,
         tab === 'bots' ? h('div', { className: 'bots-body' },
@@ -2930,6 +3006,7 @@ window.__ModuleLoader__.load({
           : tab === 'network' ? h(NetworkPage, { store })
             : tab === 'desktop' ? h(DesktopPage, { store, onOpenArtifact: setArtifact })
               : tab === 'runtime' ? h(RuntimePage, { store })
+              : tab === 'mcp' ? h(McpPage, { store })
               : h(AuditPage, { store, onOpenArtifact: setArtifact }),
         newBot ? h(NewBotModal, { store, onClose: () => setNewBot(false) }) : null,
         importBot ? h(ImportBotModal, { store, onClose: () => setImportBot(false) }) : null,

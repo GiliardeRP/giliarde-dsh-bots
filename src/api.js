@@ -5,6 +5,7 @@ import path from 'node:path'
 import { asString, asStringArray, now, redact, safeJson, toInt } from './util.js'
 import { chatKeyForBot, chatKeyForGroup, defaultBot, defaultGroup, defaultMessage, defaultRoutine } from './store.js'
 import { nextRunAt as nextRoutineRun } from './routines.js'
+import { McpService } from './mcp.js'
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 
@@ -191,6 +192,7 @@ export class BotsApi {
     this.confirmations = confirmations
     this.durable = durable
     this.config = config
+    this.mcp = new McpService({ store, runner, durable, logger, config })
     this.logger = logger
     this.clients = new Set()
     this.desktopClients = new Set()
@@ -229,6 +231,8 @@ export class BotsApi {
   }
 
   async handle(req, res) {
+    const mcpPath = new URL(req.url, 'http://localhost').pathname
+    if (mcpPath === '/bots-api/mcp') return this.mcp.handle(req, res)
     if (!admitted(this.ctx, req, res)) return
     const url = new URL(req.url, 'http://localhost')
     const pathname = url.pathname
@@ -237,6 +241,7 @@ export class BotsApi {
       if (pathname === '/bots-api/desktop/stream') return this.handleDesktopStream(req, res)
       if (req.method === 'GET' && pathname === '/bots-api/bootstrap') return sendJson(res, 200, await this.bootstrap())
       if (req.method === 'GET' && pathname === '/bots-api/desktop') return sendJson(res, 200, { desktop: this.desktop.state(), kill: this.runner.killSwitch })
+      if (req.method === 'GET' && pathname === '/bots-api/mcp/config') return sendJson(res, 200, { ok: true, mcp: this.mcp.publicConfig() })
       if (req.method === 'GET' && pathname === '/bots-api/executions') {
         const executions = Object.fromEntries(this.store.listBots().map((bot) => [bot.id, this.runner.getExecution(bot.id)]).filter(([, execution]) => execution))
         return sendJson(res, 200, { ok: true, executions })
@@ -307,6 +312,23 @@ export class BotsApi {
         } catch (error) {
           return sendJson(res, 409, { ok: false, error: error instanceof Error ? error.message : String(error) })
         }
+      }
+      if (req.method === 'POST' && pathname === '/bots-api/mcp/config') {
+        if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
+        const body = await readBody(req)
+        this.mcp.setEnabled(Boolean(body?.enabled))
+        return sendJson(res, 200, { ok: true, mcp: this.mcp.publicConfig() })
+      }
+      if (req.method === 'POST' && pathname === '/bots-api/mcp/clients') {
+        if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
+        const body = await readBody(req)
+        const created = this.mcp.createClient({ name: body?.name, botIds: body?.botIds, tools: body?.tools })
+        return sendJson(res, 200, { ok: true, token: created.token, client: created.client, mcp: this.mcp.publicConfig() })
+      }
+      const mcpRevoke = req.method === 'POST' ? /^\/bots-api\/mcp\/clients\/([^/]+)\/revoke$/u.exec(pathname) : null
+      if (mcpRevoke) {
+        if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
+        return sendJson(res, this.mcp.revokeClient(decodeURIComponent(mcpRevoke[1])) ? 200 : 404, { ok: true, mcp: this.mcp.publicConfig() })
       }
       if (req.method !== 'POST') return sendText(res, 405, 'method not allowed')
       if (!req.headers['x-bots-client']) return sendText(res, 403, 'missing client header')
@@ -413,6 +435,7 @@ export class BotsApi {
       at: now(),
       bots: bots.map((bot) => ({ ...publicBot(bot, this.runner), memoryCount: this.store.getMemories(bot.id).length })),
       executions: Object.fromEntries(bots.map((bot) => [bot.id, this.runner.getExecution(bot.id)]).filter(([, execution]) => execution)),
+      mcp: this.mcp.publicConfig(),
       groups: groups.map(publicGroup),
       messages,
       statuses: this.runner.statusMap(),
