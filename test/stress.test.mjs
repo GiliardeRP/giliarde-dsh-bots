@@ -385,3 +385,35 @@ test('“pare tudo” cancela a execução e não vira orientação', async () =
   await running
   await durable.close(); await fs.rm(root, { recursive: true, force: true })
 })
+
+test('write_many grava 10 arquivos em uma chamada e run_script gera arquivo', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Gerador')
+  const r = runner(store, durable, echoCtx())
+  const tools = r.buildTools(b)
+  const files = Object.fromEntries(Array.from({length:10},(_,i)=>[`saida/f${i}.txt`,`linha ${i}`]))
+  const written = await r.executeTool(b, tools.get('write_many'), { files }, null, 'direct', null)
+  assert.equal(written.isError, false)
+  assert.match(written.content[0].text, /Gravados 10 arquivo/)
+  for (let i=0;i<10;i++) assert.equal(await fs.readFile(path.join(root,'workspaces/shared/saida',`f${i}.txt`),'utf8'), `linha ${i}`)
+  const script = await r.executeTool(b, tools.get('run_script'), { language:'bash', script:'mkdir -p gerado && printf "ok" > gerado/a.txt' }, null, 'direct', null)
+  assert.equal(script.isError, false)
+  assert.match(script.content[0].text, /gerado\/a\.txt/)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('soft cap encerra com marcador e grava métrica', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Cap')
+  let calls=0
+  const ctx={llm:{async *stream(){calls++; if(calls<=3){yield {type:'block-end',block:{type:'tool-call',id:`c${calls}`,name:'bash',arguments:JSON.stringify({command:'true'})}};yield {type:'finish',reason:{kind:'tool-calls'}}}else{yield {type:'block-end',block:{type:'text',text:'PRONTO'}};yield {type:'finish',reason:{kind:'stop'}}}}},get(){return null}}
+  const r=runner(store,durable,ctx,{turnSoftCap:3})
+  const result=await r.runTurn(b,{prompt:'x',chatKey:chatKeyForBot(b.id)})
+  assert.equal(result.softCapped,true)
+  assert.match(result.text,/PRONTO/)
+  const lines=(await fs.readFile(path.join(root,'metricas.jsonl'),'utf8')).trim().split('\n')
+  const metric=JSON.parse(lines.at(-1))
+  assert.equal(metric.turnId,result.turnId)
+  assert.equal(metric.levelUsed,3)
+  await durable.close(); await fs.rm(root,{recursive:true,force:true})
+})

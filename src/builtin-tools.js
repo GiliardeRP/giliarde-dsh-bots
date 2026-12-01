@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { truncate } from './util.js'
 import { chatKeyForBot, defaultMessage } from './store.js'
 
@@ -89,6 +90,49 @@ function resolvePath(bot, cwd, input) {
   return path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(base, raw)
 }
 
+function digest(buffer) {
+  return createHash('sha1').update(buffer).digest('hex').slice(0, 12)
+}
+function tailLines(value, count = 20) {
+  const lines = String(value ?? '').replace(/\r/g, '').trimEnd().split('\n')
+  return lines.slice(-count).join('\n')
+}
+async function snapshotTree(root, limit = 5000) {
+  const map = new Map()
+  async function walk(dir) {
+    let entries
+    try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (map.size >= limit) return
+      if (entry.name.startsWith('.tmp-') || entry.name === '__pycache__') continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) await walk(full)
+      else if (entry.isFile()) {
+        try {
+          const stat = await fs.stat(full)
+          map.set(path.relative(root, full), { size: stat.size, mtimeMs: stat.mtimeMs })
+        } catch {}
+      }
+    }
+  }
+  await walk(root)
+  return map
+}
+async function syntaxCheck(fileExt, file) {
+  if (['.js', '.mjs', '.cjs'].includes(fileExt)) {
+    const result = await run('node', ['--check', file], { timeoutMs: 15000, cwd: path.dirname(file) })
+    return result.code === 0 ? null : tailLines(result.stderr || result.stdout, 8)
+  }
+  if (fileExt === '.py') {
+    const result = await run('python3', ['-c', 'import sys;compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")', file], { timeoutMs: 15000, cwd: path.dirname(file) })
+    return result.code === 0 ? null : tailLines(result.stderr || result.stdout, 8)
+  }
+  if (fileExt === '.json') {
+    try { JSON.parse(await fs.readFile(file, 'utf8')); return null } catch (error) { return String(error.message) }
+  }
+  return null
+}
+
 export function createBuiltinTools({ ctx, bot, workspace, runner, store, config }) {
   const tools = []
 
@@ -111,7 +155,7 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
         timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || Number(config?.toolTimeoutMs) || 120000)),
         maxBytes: 400000
       })
-      let text = `exit=${result.code}\n--- stdout ---\n${truncate(result.stdout, 30000)}\n--- stderr ---\n${truncate(result.stderr, 12000)}`
+      let text = `exit=${result.code}\n--- stdout (últimas 20 linhas) ---\n${tailLines(result.stdout, 20)}\n--- stderr (últimas 20 linhas) ---\n${tailLines(result.stderr, 20)}`
       if (/sudo.*(?:password|senha)|(?:a |is a )?password is required|no tty present|terminal is required/iu.test(result.stderr)) {
         text += '\n\nAÇÃO NECESSÁRIA: o comando pediu senha de sudo. Avise o usuário e peça para abrir o botão de permissões (escudo) ao lado do @, selecionar Root e informar a senha sudo.'
       } else if (/permission denied|authentication failed|not logged in|login required|access denied/iu.test(result.stderr)) {
@@ -152,31 +196,37 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     async execute(args, exec) {
       const file = resolvePath(bot, workspace, args.path)
       await fs.mkdir(path.dirname(file), { recursive: true })
-      await fs.writeFile(file, String(args.content ?? ''), 'utf8')
-      return { text: `Escrito: ${file} (${String(args.content ?? '').length} caracteres)` }
+      const content = String(args.content ?? '')
+      await fs.writeFile(file, content, 'utf8')
+      return { text: `Escrito: ${path.relative(workspace, file) || file}\nbytes: ${Buffer.byteLength(content)}\nsha1: ${digest(Buffer.from(content))}` }
     }
   })
 
   tools.push({
     name: 'edit',
-    description: 'Replace one exact text occurrence in a file. Use read first. oldText must be unique.',
+    description: 'Edição ancorada: troca um trecho exato e único. Use path, ancora (ou oldText) e substituicao (ou newText). Retorna só diffstat/hash, nunca o conteúdo inteiro. Falha se a âncora não for única.',
     parameters: obj({
       path: { type: 'string' },
+      ancora: { type: 'string' },
+      substituicao: { type: 'string' },
       oldText: { type: 'string' },
       newText: { type: 'string' }
-    }, ['path', 'oldText', 'newText']),
+    }, ['path']),
     output: textOutput(),
     async execute(args, exec) {
-      const file = resolvePath(bot, workspace, args.path)
+      const file = resolvePath(bot, workspace, args.path ?? args.arquivo)
       const raw = await fs.readFile(file, 'utf8')
-      const oldText = String(args.oldText ?? '')
-      if (!oldText) throw new Error('oldText vazio')
+      const oldText = String(args.ancora ?? args.oldText ?? '')
+      if (!oldText) throw new Error('âncora vazia')
       const index = raw.indexOf(oldText)
-      if (index < 0) throw new Error('oldText não encontrado no arquivo')
-      if (raw.indexOf(oldText, index + oldText.length) >= 0) throw new Error('oldText aparece mais de uma vez; seja mais específico')
-      const next = raw.slice(0, index) + String(args.newText ?? '') + raw.slice(index + oldText.length)
+      if (index < 0) throw new Error('âncora não encontrada no arquivo')
+      if (raw.indexOf(oldText, index + oldText.length) >= 0) throw new Error('âncora aparece mais de uma vez; seja mais específico')
+      const replacement = String(args.substituicao ?? args.newText ?? '')
+      const next = raw.slice(0, index) + replacement + raw.slice(index + oldText.length)
+      const oldLines = raw.split('\n').length
+      const newLines = next.split('\n').length
       await fs.writeFile(file, next, 'utf8')
-      return { text: `Editado: ${file}` }
+      return { text: `Editado: ${path.relative(workspace, file) || file}\nlinhas: ${oldLines} -> ${newLines}\nbytes: ${Buffer.byteLength(raw)} -> ${Buffer.byteLength(next)}\nsha1: ${digest(Buffer.from(next))}` }
     }
   })
 
@@ -299,6 +349,75 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
   })
 
   tools.push({
+    name: 'run_script',
+    description: 'Executa um script bash/python para gerar ou editar vários arquivos em UMA chamada. Use para scaffolding e mudanças repetitivas. Retorna exit code, últimas 20 linhas e arquivos alterados; nunca ecoa o conteúdo.',
+    parameters: obj({ script: { type: 'string' }, language: { type: 'string', enum: ['bash', 'python'] }, cwd: { type: 'string' }, timeoutMs: { type: 'number' } }, ['script']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const script = String(args.script ?? '')
+      if (!script.trim()) throw new Error('script vazio')
+      const language = args.language === 'python' ? 'python' : 'bash'
+      const cwd = resolvePath(bot, workspace, args.cwd ?? '.')
+      const before = await snapshotTree(workspace)
+      const temp = await fs.mkdtemp(path.join(workspace, '.tmp-script-'))
+      const file = path.join(temp, language === 'python' ? 'script.py' : 'script.sh')
+      await fs.writeFile(file, script, { mode: 0o700 })
+      let result
+      try {
+        result = language === 'python'
+          ? await run('python3', [file], { cwd, signal: exec.signal, timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || 120000)) })
+          : await run('/bin/bash', [file], { cwd, signal: exec.signal, timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || 120000)) })
+      } finally {
+        await fs.rm(temp, { recursive: true, force: true }).catch(() => {})
+      }
+      const after = await snapshotTree(workspace)
+      const changed = []
+      for (const [name, stat] of after) {
+        const old = before.get(name)
+        if (!old || old.size !== stat.size || old.mtimeMs !== stat.mtimeMs) changed.push({ path: name, bytes: stat.size, created: !old })
+      }
+      for (const name of before.keys()) if (!after.has(name)) changed.push({ path: name, bytes: 0, deleted: true })
+      return { text: [`exit=${result.code}`, `arquivos: ${changed.length}`, ...changed.slice(0, 30).map((item) => `${item.deleted ? '-' : item.created ? '+' : '~'} ${item.path} (${item.bytes} B)`), `--- stdout (últimas 20) ---`, tailLines(result.stdout, 20), `--- stderr (últimas 20) ---`, tailLines(result.stderr, 20)].join('\n') }
+    }
+  })
+
+  tools.push({
+    name: 'write_many',
+    description: 'Grava vários arquivos em UMA chamada, de forma atômica e validada por arquivo (.js/.mjs/.cjs, .py, .json). Use quando o conteúdo é realmente novo e único; falha parcial é reportada arquivo por arquivo. Não ecoa conteúdo.',
+    parameters: obj({ files: { type: 'object', additionalProperties: { type: 'string' } } }, ['files']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const entries = Object.entries(args.files ?? {})
+      if (entries.length === 0) throw new Error('nenhum arquivo')
+      if (entries.length > 100) throw new Error('máximo de 100 arquivos por chamada')
+      const prepared = []
+      const errors = []
+      for (const [rawPath, rawContent] of entries) {
+        const target = resolvePath(bot, workspace, rawPath)
+        const content = String(rawContent ?? '')
+        if (Buffer.byteLength(content) > 2 * 1024 * 1024) { errors.push(`${rawPath}: maior que 2 MB`); continue }
+        const parent = path.dirname(target)
+        await fs.mkdir(parent, { recursive: true })
+        const temp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+        await fs.writeFile(temp, content, 'utf8')
+        const syntax = await syntaxCheck(path.extname(target).toLowerCase(), temp)
+        if (syntax) { errors.push(`${rawPath}: ${syntax}`); await fs.rm(temp, { force: true }).catch(() => {}); continue }
+        prepared.push({ target, temp, content, name: rawPath })
+      }
+      if (errors.length > 0) {
+        for (const item of prepared) await fs.rm(item.temp, { force: true }).catch(() => {})
+        return { text: `Falha de validação; nada foi gravado.\n${errors.join('\n')}` }
+      }
+      const done = []
+      for (const item of prepared) {
+        await fs.rename(item.temp, item.target)
+        done.push(`${item.name} (${Buffer.byteLength(item.content)} B, sha1 ${digest(Buffer.from(item.content))})`)
+      }
+      return { text: `Gravados ${done.length} arquivo(s) atomicamente:\n${done.join('\n')}` }
+    }
+  })
+
+  tools.push({
     name: 'send_file',
     description: 'Attach a local file (video, image, PDF, text, etc.) directly in the current chat so the human can open or download it. Use this instead of only pasting a path or URL.',
     parameters: obj({ path: { type: 'string' }, name: { type: 'string' }, caption: { type: 'string' } }, ['path']),
@@ -410,9 +529,11 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
   })
 
   const replaySafe = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'wait_bot_job', 'computer_screenshot', 'computer_windows'])
+  const levelByTool = { run_script: 0, edit: 1, write_many: 2, write: 3 }
   for (const tool of tools) {
     tool.replaySafe = replaySafe.has(tool.name)
     tool.uiSilent = ['status_update', 'chat_reply'].includes(tool.name)
+    tool.level = levelByTool[tool.name] ?? null
   }
   return tools
 }

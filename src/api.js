@@ -10,7 +10,7 @@ import { McpService } from './mcp.js'
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 
 const TOOL_NAMES = [
-  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'send_file', 'status_update', 'chat_reply', 'get_bot_job', 'wait_bot_job', 'create_bot',
+  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'send_file', 'run_script', 'write_many', 'status_update', 'chat_reply', 'get_bot_job', 'wait_bot_job', 'create_bot',
   'computer_screenshot', 'computer_mouse', 'computer_type', 'computer_key', 'computer_scroll',
   'computer_open_app', 'computer_windows', 'computer_wait', 'computer_release'
 ]

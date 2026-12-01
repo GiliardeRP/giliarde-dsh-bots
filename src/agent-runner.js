@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { now, redact, truncate } from './util.js'
 import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
@@ -190,7 +192,8 @@ export class BotRunner {
 - Ao terminar, limpe o status com 'status_update' vazio e entregue o resultado no chat.
 
 MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
-- Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
+- Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.
+- Eficiência de arquivos: estrutura repetitiva -> run_script com gerador/template; mudança pequena -> edit ancorado; conteúdo novo e único em lote -> write_many; write inteiro só para arquivo novo/grande. Valide sintaxe no mesmo turno. Não escreva um arquivo por turno por padrão.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
 - No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
 - Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
   }
@@ -241,7 +244,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
     const level = bot.permissionLevel ?? 'write'
     if (level === 'read') {
-      const blocked = new Set(['bash', 'write', 'edit', 'create_bot', 'send_bot_message', 'computer_mouse', 'computer_type', 'computer_key', 'computer_open_app', 'computer_scroll'])
+      const blocked = new Set(['bash', 'write', 'write_many', 'run_script', 'edit', 'create_bot', 'send_bot_message', 'computer_mouse', 'computer_type', 'computer_key', 'computer_open_app', 'computer_scroll'])
       if (blocked.has(toolName)) return `Permissão somente leitura: ${toolName} bloqueado. Eleve o nível no botão de permissões ao lado do @.`
     }
     if (level === 'write' && toolName === 'bash') {
@@ -505,6 +508,21 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     return label
   }
 
+  async writeMetrics(bot, turn, status, usage, startedAt, steps, filesTouched, usedLevels) {
+    try {
+      const levels = usedLevels.filter((value) => typeof value === 'number')
+      const levelUsed = levels.length ? Math.min(...levels) : 3
+      const line = {
+        at: now(), turnId: turn.id, botId: bot.id, status,
+        turns: 1, steps, durationMs: now() - startedAt,
+        secondsPerTurn: Number(((now() - startedAt) / 1000).toFixed(2)),
+        tokens: usage?.totalTokens ?? 0,
+        filesTouched, levelUsed
+      }
+      await fs.appendFile(path.join(this.store.rootDir, 'metricas.jsonl'), `${JSON.stringify(line)}\n`, { mode: 0o600 })
+    } catch {}
+  }
+
   executionSnapshot(botId) {
     const active = this.durable?.activeTurn(botId)
     if (!active) return null
@@ -615,6 +633,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     let steps = Number(checkpoint?.step) || 0
     let toolInFlight = false
     const toolLedger = checkpoint?.toolLedger && typeof checkpoint.toolLedger === 'object' ? { ...checkpoint.toolLedger } : {}
+    const usedLevels = []
+    let filesTouched = 0
     let finalText = ''
     let lastText = checkpoint?.lastText ?? ''
     const traceStartedAt = checkpoint?.trace?.startedAt ?? now()
@@ -628,6 +648,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     // continua sendo a proteção contra execuções infinitas.
     const maxSteps = configuredSteps === 0 ? Infinity : Math.max(1, Math.min(200, configuredSteps || 24))
     const stepLimitLabel = maxSteps === Infinity ? '∞' : String(maxSteps)
+    // maxSteps=0 é um contrato explícito de "sem limite"; o soft cap só se
+    // aplica quando o bot tem um máximo positivo.
+    const softCap = configuredSteps === 0 ? Infinity : Math.max(1, Number(this.config.turnSoftCap) || 12)
+    let softCapped = false
     let messages = []
     const saveCheckpoint = (phase = 'between_steps', pendingTool = null, extra = {}) => {
       this.durable?.checkpointTurn(turn.id, {
@@ -728,8 +752,37 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
           source: { kind: 'model', provider: bot.model.provider, model: bot.model.model },
           content: assistantContent
         })
+        const parallelSafe = result.toolCalls.length > 1
+          && result.toolCalls.every((call) => tools.get(call.name)?.replaySafe === true)
+          && steps + result.toolCalls.length <= Math.min(softCap, maxSteps)
+        if (parallelSafe) {
+          const batch = await Promise.all(result.toolCalls.map(async (call) => {
+            steps += 1
+            let args = {}
+            try { args = call.arguments ? JSON.parse(call.arguments) : {} } catch { return { call, args, outcome: { isError: true, content: [{ type: 'text', text: `Argumentos inválidos para ${call.name}.` }] } } }
+            const tool = tools.get(call.name)
+            this.recordEvent('tool.intent', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, replaySafe: true, parallel: true } })
+            const start = now()
+            const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id, chatKey)
+            return { call, args, tool, outcome, start }
+          }))
+          for (const item of batch) {
+            const { call, args, tool, outcome, start } = item
+            if (!tool) continue
+            traceToolCalls += 1
+            if (outcome.isError) traceErrors += 1
+            toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: true, level: tool.level, isError: Boolean(outcome.isError), text: truncate(contentText(outcome.content), 12000), completedAt: now() }
+            traceSteps.push({ type: 'tool', label: call.name, detail: truncate(JSON.stringify(args), 120), startOffsetMs: start - traceStartedAt, durationMs: Math.max(1, now() - start), status: outcome.isError ? 'error' : 'ok' })
+            messages.push({ role: 'tool', source: { kind: 'tool', callId: call.id }, toolCallId: call.id, isError: outcome.isError || undefined, content: outcome.content })
+            this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), parallel: true } })
+            if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
+          }
+          saveCheckpoint('between_steps')
+          continue
+        }
         for (const call of result.toolCalls) {
-          if (steps >= maxSteps) {
+          if (steps >= maxSteps || steps >= softCap) {
+          softCapped = steps >= softCap && steps < maxSteps
             messages.push({
               role: 'tool',
               source: { kind: 'tool', callId: call.id },
@@ -797,6 +850,13 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
           if (!controller.signal.aborted) toolInFlight = false
           toolLedger[call.id] = { status: 'completed', name: call.name, replaySafe: tool.replaySafe === true, isError: Boolean(outcome.isError), text: truncate((outcome.content ?? []).map((block) => block.text ?? '').join('\n'), 12000), completedAt: now() }
           this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), replaySafe: tool.replaySafe === true } })
+          if (typeof tool.level === 'number') usedLevels.push(tool.level)
+          if (tool.name === 'write' || tool.name === 'edit') filesTouched += 1
+          else if (tool.name === 'write_many') filesTouched += Object.keys(args.files ?? {}).length
+          else if (tool.name === 'run_script') {
+            const match = /arquivos:\s*(\d+)/u.exec(contentText(outcome.content))
+            if (match) filesTouched += Number(match[1])
+          }
           if (!tool.uiSilent) this.activity(turn, { phase: 'thinking', label: 'Vendo o resultado', detail: call.name, tool: call.name })
           if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
           traceToolCalls += 1
@@ -812,13 +872,14 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         }
         if (!controller.signal.aborted) saveCheckpoint('between_steps')
         this.setStatus(bot.id, 'thinking', { task: 'processando resultado' })
-        if (steps >= maxSteps) {
+        if (steps >= maxSteps || steps >= softCap) {
+          softCapped = steps >= softCap && steps < maxSteps
           try {
             const modelStart = now()
             const result = await this.callModel({
               bot,
               system,
-              messages: [...messages, { role: 'user', content: [{ type: 'text', text: 'Finalize agora com um resumo curto do que você fez e do resultado, sem chamar ferramentas.' }] }],
+              messages: [...messages, { role: 'user', content: [{ type: 'text', text: softCapped ? 'Você atingiu o orçamento de turnos. Pare agora, diga PRONTO ou PENDENTE e liste o que falta. Não chame ferramentas.' : 'Finalize agora com um resumo curto do que você fez e do resultado, sem chamar ferramentas.' }] }],
               tools: [],
               signal: controller.signal
             })
@@ -836,6 +897,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
             finalText = lastText
             finished = true
           }
+          break
         }
       }
       if (!finished) finalText = lastText
@@ -845,6 +907,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         toolCalls: steps,
         artifact: this.takeComputerArtifact(bot.id),
         error: null,
+        softCapped,
+        filesTouched,
         trace: {
           turnId: turn.id,
           startedAt: traceStartedAt,
@@ -878,6 +942,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       this.store.upsertBot(bot)
       this.setStatus(bot.id, 'idle', { task: '', lastActivityAt: bot.lastActivityAt })
       this.emit({ type: 'bot.cost', botId: bot.id, ...this.costFor(bot.id) })
+      void this.writeMetrics(bot, turn, 'completed', usage, traceStartedAt, steps, filesTouched, usedLevels)
       return completed
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -936,6 +1001,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       else this.setStatus(bot.id, 'error', { error: message, task: '', lastActivityAt: bot.lastActivityAt })
       this.store.addAudit({ kind: 'turn-error', botId: bot.id, groupId, turnId: turn.id, tool: 'model', args: { kind }, risk: null, result: message })
       this.emit({ type: 'audit.updated' })
+      void this.writeMetrics(bot, turn, cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed', usage, traceStartedAt, steps, filesTouched, usedLevels)
       throw error
     } finally {
       clearTimeout(timer)

@@ -20,8 +20,13 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
-## Novidades 1.9.1
+## Novidades 1.9.2
 
+- **run_script**: gera/edita vários arquivos em uma chamada, com saída enxuta e lista de alterações;
+- **write_many**: grava até 100 arquivos atomicamente, com validação de sintaxe por arquivo;
+- **edit ancorado**: âncora única e retorno só com diffstat/hash;
+- **paralelismo de leitura**: tool calls replay-safe independentes rodam em paralelo;
+- **soft cap de 12 turnos** e `metricas.jsonl` por execução;
 - **servidor MCP nativo** em `/bots-api/mcp`, com autenticação Bearer, credenciais por cliente, permissões por bot/ferramenta, rate limit e auditoria;
 - ferramentas MCP para listar/consultar bots, enviar mensagens, iniciar tarefas, acompanhar execuções/jobs, orientar e cancelar;
 - recursos de bots e conversas; prompts para Atlas e Radar;
@@ -106,6 +111,17 @@ O relatório de entrega, evidências e limitações está em
 - Turnos antigos sem journal começam do zero no próximo pedido; turnos novos são recuperáveis.
 - Se `runtime.json` estiver corrompido, o plugin o renomeia para `runtime.json.corrupt-*` e começa com journal vazio, sem apagar o estado dos bots.
 
+## Eficiência de arquivos
+
+Primitivas novas:
+
+- `run_script` — scaffolding/edição em lote via bash ou Python;
+- `edit` — âncora única + substituição, com diffstat e hash;
+- `write_many` — mapa de arquivos, validação `.js/.py/.json` e gravação atômica;
+- leituras replay-safe independentes podem rodar em paralelo.
+
+O runner grava `~/.dsh/bots/metricas.jsonl` com `turnId`, passos, duração, tokens, arquivos tocados e nível usado (0 a 3). O soft cap padrão é **12 turnos**, configurável por `turnSoftCap`; `maxSteps=0` continua ilimitado.
+
 ## Runtime durável
 
 O runtime grava `~/.dsh/bots/runtime.json` separado do `state.json`:
@@ -164,16 +180,16 @@ desktop é opcional: sem ele o painel, chats, grupos, rede e rotinas funcionam.
 
 Opção A — tarball (sem registry):
 
-1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.9.1.tgz`).
+1. Gere o pacote com `npm run build:public` (cria `dist/giliarde-dsh-bots-1.9.2.tgz`).
 2. Envie o `.tgz`.
-3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.9.1.tgz`
+3. No DSH da outra pessoa: `dsh plugin --profile web add /caminho/giliarde-dsh-bots-1.9.2.tgz`
    ou Plugin Manager → instalar bundle → caminho do `.tgz`.
 4. Configurar `browserCommand`/`display` só se o desktop for usado.
 
 Opção B — npm público (sem escopo):
 
 1. Crie conta em npmjs.com e rode `npm login`.
-2. `npm publish ./dist/giliarde-dsh-bots-1.9.1.tgz --access public`.
+2. `npm publish ./dist/giliarde-dsh-bots-1.9.2.tgz --access public`.
 3. Outra pessoa instala com `dsh plugin --profile web add giliarde-dsh-bots`.
 
 O pacote não contém dados de bots, prints ou credenciais; tudo fica em
