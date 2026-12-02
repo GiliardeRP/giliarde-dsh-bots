@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { truncate } from './util.js'
 import { chatKeyForBot, defaultMessage } from './store.js'
 
@@ -454,29 +455,30 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
 
   tools.push({
     name: 'send_bot_message',
-    description: 'Send a direct message to another bot outside groups. Set wait=true to wait for the reply and receive it in this tool result; otherwise the message is queued and the reply appears in the bot network.',
+    description: 'Dispara um trabalho em outro bot e retorna imediatamente. Não espera. O resultado volta ao turno pai como orientação; use get_bot_job só para conferir.',
     parameters: obj({
       to: { type: 'string', description: 'Bot name or id.' },
       text: { type: 'string' },
-      wait: { type: 'boolean' },
       expectArtifact: { type: 'boolean' }
     }, ['to', 'text']),
     output: textOutput(),
     async execute(args, exec) {
       const target = runner.botByName(args.to)
-      if (!target) throw new Error(`bot não encontrado: ${args.to}`)
+      if (!target) {
+        const valid = runner.store.listBots().map((item) => ({ id: item.id, nome: item.name, slug: runner.botSlug(item.name) }))
+        throw new Error(`bot não encontrado: "${args.to}". Válidos: ${JSON.stringify(valid)}`)
+      }
       if (target.id === bot.id) throw new Error('não envie mensagem para você mesmo')
       const text = String(args.text ?? '').slice(0, 8000)
       if (!text.trim()) throw new Error('mensagem vazia')
       const reply = await runner.sendInterbot(bot, target, text, {
-        wait: args.wait === true,
         expectArtifact: args.expectArtifact === true,
         signal: exec.signal,
         parentTurnId: exec.turnId ?? null
       })
-      if (typeof reply === 'string' && reply) return { text: `Resposta de ${target.name}:\n${reply}` }
-      if (reply?.jobId) return { text: `Mensagem enviada para ${target.name}. jobId=${reply.jobId}. Use get_bot_job ou wait_bot_job para acompanhar sem polling.` }
-      return { text: `Mensagem enviada para ${target.name}.` }
+      if (reply?.ack) return { text: `Ack/ok não vira job nem entra na fila de ${target.name}.` }
+      if (reply?.jobId) return { text: `Trabalho disparado em ${target.name}. jobId=${reply.jobId}. O resultado volta ao turno pai; use get_bot_job só para conferir.` }
+      return { text: `Trabalho disparado em ${target.name}.` }
     }
   })
 
@@ -489,22 +491,6 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
       const job = runner.getJob(String(args.jobId ?? ''))
       if (!job) throw new Error(`job não encontrado: ${args.jobId}`)
       return { text: `job=${job.id}\nstatus=${job.status}\nfrom=${job.fromName}\nto=${job.toName}\nresult=${job.result ?? ''}\nerror=${job.error ?? ''}` }
-    }
-  })
-
-  tools.push({
-    name: 'wait_bot_job',
-    description: 'Wait for a send_bot_message job to finish, with a deadline, and return its result. Prefer this over sleep/polling.',
-    parameters: obj({ jobId: { type: 'string' }, timeoutMs: { type: 'number' } }, ['jobId']),
-    output: textOutput(),
-    async execute(args, exec) {
-      const job = await runner.waitJob(String(args.jobId ?? ''), {
-        timeoutMs: Math.min(600000, Math.max(1000, Number(args.timeoutMs) || Number(config?.toolTimeoutMs) || 120000)),
-        signal: exec.signal
-      })
-      if (!job) throw new Error('job desapareceu')
-      if (job.status !== 'completed') throw new Error(`job ${job.id} terminou como ${job.status}: ${job.error ?? ''}`)
-      return { text: `job=${job.id}\nstatus=completed\nresult=${job.result ?? ''}` }
     }
   })
 
@@ -530,7 +516,134 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     }
   })
 
-  const replaySafe = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'wait_bot_job', 'computer_screenshot', 'computer_windows'])
+  const voiceBase = String(config?.voiceStudioUrl || process.env.VOICESTUDIO_URL || 'http://127.0.0.1:3900').replace(/\/+$/u, '')
+  const hfBin = String(config?.hyperframesBin || process.env.HYPERFRAMES_BIN || 'hyperframes')
+  async function ensureVoiceStudio() {
+    const health = async () => {
+      try {
+        const response = await fetch(`${voiceBase}/health`, { signal: AbortSignal.timeout(2500) })
+        return response.ok
+      } catch { return false }
+    }
+    if (await health()) return
+    let parsed = null
+    try { parsed = new URL(voiceBase) } catch {}
+    if (parsed && ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname)) {
+      await run('systemctl', ['--user', 'start', 'voicestudio.service'], { timeoutMs: 30000 })
+      for (let i = 0; i < 20; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+        if (await health()) return
+      }
+    }
+    throw new Error(`VoiceStudio indisponível em ${voiceBase}. Serviço: systemctl --user status voicestudio.service. A voz NÃO foi gerada.`)
+  }
+
+  tools.push({
+    name: 'tts_single',
+    description: 'Gera UMA voz para o roteiro inteiro no VoiceStudio, em uma única chamada. Não divide nem concatena. Se o arquivo já existe, devolve o existente.',
+    parameters: obj({ text: { type: 'string' }, output: { type: 'string' }, voice: { type: 'string' }, model: { type: 'string' }, language: { type: 'string' }, speed: { type: 'number' } }, ['text', 'output']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const text = String(args.text ?? '').trim()
+      if (!text) throw new Error('roteiro vazio')
+      await ensureVoiceStudio()
+      const file = resolvePath(bot, workspace, args.output)
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      if (existsSync(file)) { const st = await fs.stat(file); return { text: `Voz existente: ${path.relative(workspace, file)} (${st.size} B). Nenhuma segunda chamada.` } }
+      runner.voiceLocks ??= new Map()
+      if (runner.voiceLocks.has(file)) { await runner.voiceLocks.get(file); const st = await fs.stat(file); return { text: `Voz existente: ${path.relative(workspace, file)} (${st.size} B).` } }
+      const task = (async () => {
+        const response = await fetch(`${voiceBase}/v1/audio/speech`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: args.model || config?.voiceStudioModel || 'default', input: text, voice: args.voice || config?.voiceStudioVoice || 'default', language: args.language || 'pt', response_format: 'wav', speed: Number(args.speed) || 1 })
+        })
+        if (!response.ok) throw new Error(`VoiceStudio HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`)
+        const buffer = Buffer.from(await response.arrayBuffer())
+        if (!buffer.length) throw new Error('VoiceStudio devolveu arquivo vazio')
+        await fs.writeFile(file, buffer)
+        return buffer
+      })().finally(() => runner.voiceLocks.delete(file))
+      runner.voiceLocks.set(file, task)
+      await task
+      const st = await fs.stat(file)
+      return { text: `Voz única: ${path.relative(workspace, file)} (${st.size} B).` }
+    }
+  })
+
+  tools.push({
+    name: 'transcribe_words',
+    description: 'Transcreve o áudio em pt e grava words.json com [{text,start,end}] direto do áudio. A legenda vem daqui.',
+    parameters: obj({ audio: { type: 'string' }, output: { type: 'string' }, model: { type: 'string' } }, ['audio']),
+    output: textOutput(),
+    async execute(args, exec) {
+      await ensureVoiceStudio()
+      const audio = resolvePath(bot, workspace, args.audio)
+      const st = await fs.stat(audio)
+      if (!st.isFile()) throw new Error('áudio não encontrado')
+      const output = resolvePath(bot, workspace, args.output || path.join(path.dirname(audio), 'words.json'))
+      const form = new FormData()
+      form.append('file', new Blob([await fs.readFile(audio)]), path.basename(audio))
+      form.append('model', args.model || config?.voiceStudioAsrModel || 'whisper-1')
+      form.append('language', 'pt')
+      form.append('response_format', 'verbose_json')
+      form.append('timestamp_granularities[]', 'word')
+      const response = await fetch(`${voiceBase}/v1/audio/transcriptions`, { method: 'POST', body: form })
+      if (!response.ok) throw new Error(`VoiceStudio transcrição HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`)
+      const data = await response.json()
+      const words = Array.isArray(data.words) ? data.words.map((item) => ({ text: String(item.word ?? item.text ?? '').trim(), start: Number(item.start), end: Number(item.end) })).filter((item) => item.text) : []
+      if (!words.length) throw new Error('transcrição sem words; não invente legenda')
+      await fs.writeFile(output, JSON.stringify(words, null, 2))
+      return { text: `words.json: ${path.relative(workspace, output)} (${words.length} palavras).` }
+    }
+  })
+
+  tools.push({
+    name: 'hf_project',
+    description: 'Cria projeto HyperFrames 1080x1920/30fps e trava tema/estilo da produção. Exige CLI HyperFrames.',
+    parameters: obj({ path: { type: 'string' }, theme: { type: 'string' }, style: { type: 'string' }, example: { type: 'string' } }, ['path']),
+    output: textOutput(),
+    async execute(args, exec) {
+      const target = resolvePath(bot, workspace, args.path)
+      const parent = path.dirname(target)
+      const name = path.basename(target)
+      runner.productionLocks ??= new Map()
+      const current = runner.productionLocks.get(target)
+      if (current) {
+        if ((args.theme && args.theme !== current.theme) || (args.style && args.style !== current.style)) throw new Error('tema/estilo travados para esta produção')
+        return { text: `Projeto existente: ${path.relative(workspace, target)}; direção travada.` }
+      }
+      if (existsSync(target)) throw new Error('pasta já existe; use hf_check/hf_render')
+      await fs.mkdir(parent, { recursive: true })
+      const result = await run(hfBin, ['init', name, '--resolution', 'portrait', '--non-interactive', '--skip-skills', ...(args.example ? ['--example', String(args.example)] : [])], { cwd: parent, signal: exec.signal, timeoutMs: 120000 })
+      if (result.code !== 0) throw new Error(`HyperFrames init falhou: ${tailLines(result.stderr || result.stdout, 12)}`)
+      runner.productionLocks.set(target, { theme: String(args.theme ?? ''), style: String(args.style ?? ''), at: Date.now() })
+      return { text: `Projeto HyperFrames: ${path.relative(workspace, target)} (1080x1920, 30fps). Tema/estilo travados.` }
+    }
+  })
+
+  for (const [name, sub] of [['hf_check', 'check'], ['hf_snapshot', 'snapshot'], ['hf_render', 'render']]) {
+    tools.push({
+      name,
+      description: name === 'hf_check' ? 'Valida o projeto HyperFrames (lint/runtime/layout).' : name === 'hf_snapshot' ? 'Captura frames de verificação do HyperFrames.' : 'Renderiza o projeto HyperFrames em MP4.',
+      parameters: name === 'hf_render' ? obj({ path: { type: 'string' }, output: { type: 'string' } }, ['path', 'output']) : obj({ path: { type: 'string' }, frames: { type: 'number' }, at: { type: 'string' } }, ['path']),
+      output: textOutput(),
+      async execute(args, exec) {
+        const project = resolvePath(bot, workspace, args.path)
+        if (!existsSync(project)) throw new Error('projeto HyperFrames não encontrado')
+        const argv = [sub, project]
+        if (sub === 'check') argv.push('--json')
+        if (sub === 'snapshot') { argv.push('--json'); if (args.frames) argv.push('--frames', String(Math.min(20, Math.max(1, Number(args.frames) || 3)))); if (args.at) argv.push('--at', String(args.at)) }
+        if (sub === 'render') { const output = resolvePath(bot, workspace, args.output); await fs.mkdir(path.dirname(output), { recursive: true }); argv.push('-o', output, '--format', 'mp4', '--quality', 'delivery', '--fps', '30') }
+        const result = await run(hfBin, argv, { cwd: workspace, signal: exec.signal, timeoutMs: sub === 'render' ? 1800000 : 300000 })
+        const tail = tailLines(result.stdout || result.stderr, 30)
+        if (result.code !== 0) throw new Error(`HyperFrames ${sub} falhou (exit ${result.code}): ${tail}`)
+        if (sub === 'render') { const output = resolvePath(bot, workspace, args.output); const st = await fs.stat(output); return { text: `MP4 fechado: ${path.relative(workspace, output)} (${st.size} B).` } }
+        return { text: `HyperFrames ${sub} OK.\n${tail}` }
+      }
+    })
+  }
+
+  const replaySafe = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'computer_screenshot', 'computer_windows', 'hf_check', 'hf_snapshot'])
   const levelByTool = { run_script: 0, edit: 1, write_many: 2, write: 3 }
   for (const tool of tools) {
     tool.replaySafe = replaySafe.has(tool.name)

@@ -7,6 +7,28 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-bots'
 
     const CSS = `
+
+:root{color-scheme:dark;--bg-app:#0B1020;--bg-sunken:#080C18;--bg-surface:#111827;--bg-raised:#182033;--bg-hover:#1E2840;--bg-selected:#1B2450;--border-subtle:#2A3550;--border-strong:#6B7A99;--border-focus:#A5B4FC;--text:#E6EAF2;--text-2:#A8B3C7;--text-3:#8591A8;--accent:#818CF8;--accent-strong:#4F46E5;--on-accent:#FFFFFF;--accent-soft:#1E2350;--accent-text:#C7D2FE;--ok:#4ADE80;--ok-soft:#0F2A1C;--ok-text:#86EFAC;--warn:#FBBF24;--warn-soft:#2D2208;--warn-text:#FCD34D;--err:#F87171;--err-soft:#2E1215;--err-text:#FCA5A5;--info:#38BDF8;--info-soft:#0B2433;--info-text:#7DD3FC;--idle:#8591A8;--idle-soft:#1B2438;--idle-text:#A8B3C7;--font-ui:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-chat:15px;--fs-lg:18px;--fs-xl:22px;--lh-tight:1.3;--lh-body:1.55;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;--r-sm:6px;--r-md:10px;--r-lg:14px;--r-pill:999px;--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 8px 24px rgba(0,0,0,.45);--focus-ring:0 0 0 2px #0B1020,0 0 0 4px #A5B4FC;--h-control:36px;--h-row:44px;--h-tab:40px;--h-topbar:48px;--dur-fast:120ms;--dur-base:200ms;--ease:cubic-bezier(.2,.8,.2,1)}
+.bots-root{background:var(--bg-app)!important;color:var(--text)!important;font-family:var(--font-ui)!important;font-size:var(--fs-sm)!important;height:100%;min-height:0}
+.bots-header{min-height:var(--h-topbar);background:var(--bg-app)!important;border-bottom:1px solid var(--border-subtle)!important;padding:6px 16px!important}
+.bots-tabs{background:var(--bg-app)!important;border-bottom:1px solid var(--border-subtle)!important}
+.bots-tab{height:var(--h-tab);color:var(--text-2)!important;font-size:var(--fs-sm)!important;border-bottom:2px solid transparent!important;background:none!important}
+.bots-tab:hover{color:var(--text)!important;background:var(--bg-hover)!important}.bots-tab.active{color:var(--accent-text)!important;border-bottom-color:var(--accent)!important;background:transparent!important}
+.bots-sidebar{background:var(--bg-sunken)!important;border-right:1px solid var(--border-subtle)!important}
+.bots-card{background:transparent!important;border:1px solid transparent!important;border-radius:0!important;padding:8px 12px!important;min-height:56px;border-left:3px solid transparent!important;box-shadow:none!important}
+.bots-card:hover{background:var(--bg-hover)!important}.bots-card.active{background:var(--bg-selected)!important;border-left-color:var(--accent)!important}
+.bots-name{font-size:var(--fs-md)!important;font-weight:600!important;color:var(--text)!important}.bots-sub{font-size:var(--fs-xs)!important;color:var(--text-2)!important;line-height:1.4!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bots-btn{background:var(--bg-raised)!important;border:1px solid var(--border-strong)!important;color:var(--text)!important;border-radius:var(--r-sm)!important;height:var(--h-control)!important;font-size:var(--fs-sm)!important;box-shadow:none!important}
+.bots-btn:hover{background:var(--bg-hover)!important;border-color:var(--border-focus)!important}.bots-btn.primary{background:var(--accent-strong)!important;border-color:var(--accent-strong)!important;color:var(--on-accent)!important;font-weight:600!important}.bots-btn.primary:hover{filter:brightness(1.08)}.bots-btn.danger{color:var(--err-text)!important;border-color:var(--err)!important;background:var(--err-soft)!important}
+.bots-chip{font-size:var(--fs-xs)!important;font-weight:500!important;height:22px;display:inline-flex;align-items:center;gap:4px;border-radius:var(--r-pill)!important;padding:0 8px!important}.bots-chip.ok{background:var(--ok-soft)!important;color:var(--ok-text)!important}.bots-chip.warn{background:var(--warn-soft)!important;color:var(--warn-text)!important}.bots-chip.err{background:var(--err-soft)!important;color:var(--err-text)!important}.bots-chip.busy{background:var(--accent-soft)!important;color:var(--accent-text)!important}
+.bots-msgtext{font-size:var(--fs-chat)!important;line-height:var(--lh-body)!important}.bots-bubble{background:var(--bg-surface)!important;border:1px solid var(--border-subtle)!important;color:var(--text)!important;border-radius:var(--r-md)!important;box-shadow:none!important;max-width:76ch}
+.bots-msg.me .bots-bubble{background:var(--accent-strong)!important;color:var(--on-accent)!important;border:0!important}.bots-msg.system .bots-bubble{background:var(--bg-raised)!important;border-color:var(--border-subtle)!important;color:var(--text-2)!important}
+.bots-msgtext code,.bots-mono,.bots-queuebar{font-family:var(--font-mono)!important}.bots-hint{font-size:var(--fs-xs)!important;color:var(--text-3)!important}
+.bots-composer{background:var(--bg-app)!important;border-top:1px solid var(--border-subtle)!important}.bots-input,.bots-select,.bots-textarea,.bots-search{background:var(--bg-raised)!important;border:1px solid var(--border-strong)!important;color:var(--text)!important;font-size:var(--fs-sm)!important;border-radius:var(--r-sm)!important}.bots-input:focus,.bots-select:focus,.bots-textarea:focus,.bots-search:focus{border-color:var(--border-focus)!important;box-shadow:var(--focus-ring)!important;outline:none!important}
+.bots-queuebar{background:var(--bg-sunken)!important;border-bottom:1px solid var(--border-subtle)!important;color:var(--text-2)!important}.bots-workband{background:var(--bg-surface)!important;border-color:var(--border-subtle)!important}.bots-workbandhead,.bots-workrow{color:var(--text-2)!important}
+.bots-pill{background:var(--bg-raised)!important;border-color:var(--border-subtle)!important;color:var(--text-2)!important;font-size:var(--fs-xs)!important}
+.bots-errorbox{background:var(--err-soft)!important;border-color:var(--err)!important;color:var(--err-text)!important}
+@media (prefers-reduced-motion:reduce){.bots-root *{animation:none!important;transition:none!important}}
 .bots-root{--bots-radius:12px;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#111827);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 .bots-root *{box-sizing:border-box}
 .bots-header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:.5px solid var(--dsw-alias-border-l2,#e5e7eb);flex:0 0 auto;background:var(--dsw-alias-bg-layer-1,#fff)}
@@ -315,6 +337,15 @@ window.__ModuleLoader__.load({
 .bots-runtime{padding:16px}
 .bots-runtimegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .bots-runtimeevents{grid-column:1/-1;max-height:300px;overflow:auto}
+.bots-queuebar{display:flex;align-items:center;gap:6px;padding:6px 16px;border-bottom:1px solid var(--b-line2);font-size:11px;overflow:hidden}.bots-queuebar .bots-chip{white-space:nowrap}
+.bots-rich{white-space:normal}.bots-rich p{margin:0 0 7px;white-space:pre-wrap}.bots-rich p:last-child{margin-bottom:0}.bots-rich h3,.bots-rich h4{margin:4px 0 6px;color:#eef6ff;font-size:14px}.bots-rich ul,.bots-rich ol{margin:4px 0 8px;padding-left:21px}.bots-rich li{margin:2px 0}.bots-rich pre{margin:7px 0;max-width:100%;overflow:auto}
+.bots-truncated{display:flex;align-items:center;gap:6px;margin-top:7px;padding:5px 7px;border-radius:6px;background:rgba(245,158,11,.1);color:#f7d391;font-size:11px}.bots-linkbtn{appearance:none;border:0;background:transparent;color:#7dd3fc;text-decoration:underline;cursor:pointer;font:inherit;font-size:11px;padding:0}
+.bots-videoinline{margin-top:7px;display:flex;flex-direction:column;gap:4px;width:min(520px,100%)}.bots-videoinline video{width:100%;max-height:300px;border-radius:8px;background:#05080d}.bots-videoinline .bots-linkbtn{align-self:flex-start}
+.bots-chattools{display:flex;align-items:center;gap:8px;padding:0 16px 6px;flex:0 0 auto}.bots-chatsearch{flex:1;display:flex;align-items:center;gap:4px;max-width:280px;margin-left:auto}.bots-chatsearch .bots-input{font-size:11px;padding:5px 8px}
+.bots-workband{flex:0 0 auto;margin:0 16px 5px;border:1px solid rgba(148,163,184,.16);border-radius:9px;background:rgba(255,255,255,.025);overflow:hidden}.bots-workbandhead{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;color:#dfe7f2;font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-workrow{width:100%;display:flex;align-items:center;gap:8px;padding:5px 9px;border:0;border-top:1px solid rgba(148,163,184,.09);background:transparent;color:#dfe7f2;font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-workrow .bots-hint{margin-left:auto}.bots-workrow:hover{background:rgba(62,230,176,.05)}
+.bots-livebar{display:flex;align-items:center;gap:5px;padding:4px 16px 0;font-size:10.5px;color:#8da0b8;flex:0 0 auto}.bots-livebar b{color:#dce6f4}.bots-livebar .bots-btn{padding:1px 6px;font-size:10px;height:19px}
+.bots-savebar{position:sticky;bottom:0;z-index:2;background:rgba(13,19,30,.96);border-top:1px solid var(--b-line);padding:9px 0;margin-top:4px}.bots-jump{display:flex;align-items:center;gap:4px}.bots-jumpcount{min-width:16px;height:16px;border-radius:999px;background:#2dd4bf;color:#04121a;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 4px}
+.bots-msg.me:not(.recent) .bots-bubble{background:rgba(255,255,255,.055);border:1px solid rgba(148,163,184,.18);color:#dfe7f2;border-radius:12px}.bots-msg.me.recent .bots-bubble{background:linear-gradient(135deg,#1e4ed8,#0a8fcf);border:0;color:#fff}
 .bots-mcpform{max-width:900px;padding:16px}.bots-mcpcode{display:block;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--b-line);font-size:11px;overflow:auto}.bots-mcpsecret{margin:10px 0;padding:10px;border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.07);border-radius:10px;display:flex;flex-direction:column;gap:6px}.bots-mcpsecret code{font-size:10px;word-break:break-all}.bots-mcpcclient{border-top:1px solid var(--b-line2);padding:8px 0}.bots-mcphelp{margin-top:12px;border-top:1px solid var(--b-line2);padding-top:10px;font-size:11px}.bots-mcphelp pre{background:rgba(255,255,255,.04);border:1px solid var(--b-line);border-radius:8px;padding:10px;overflow:auto;font-size:10px}
 .bots-runtimecol{background:rgba(255,255,255,.025);border:1px solid var(--b-line2);border-radius:12px;padding:10px;min-width:0}
 .bots-runtimecol h3{margin:0 0 8px;font-size:12px;color:#dbe7f5}
@@ -455,21 +486,77 @@ window.__ModuleLoader__.load({
       return parts.filter(Boolean).join(' ')
     }
 
-    function renderRich(text) {
-      const value = String(text ?? '')
+    function renderInline(text, keyPrefix = 'i') {
       const nodes = []
-      const regex = /\*\*([^*]+)\*\*|`([^`]+)`/gu
+      const regex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*/gu
       let last = 0
       let match
       let key = 0
-      while ((match = regex.exec(value))) {
-        if (match.index > last) nodes.push(value.slice(last, match.index))
-        if (match[1] !== undefined) nodes.push(h('strong', { key: `b${key++}` }, match[1]))
-        else nodes.push(h('code', { key: `c${key++}` }, match[2]))
+      while ((match = regex.exec(String(text ?? '')))) {
+        if (match.index > last) nodes.push(String(text).slice(last, match.index))
+        if (match[1]) nodes.push(h('a', { key: `${keyPrefix}${key++}`, href: match[2], target: '_blank', rel: 'noreferrer' }, match[1]))
+        else if (match[3]) nodes.push(h('strong', { key: `${keyPrefix}${key++}` }, match[3]))
+        else if (match[4]) nodes.push(h('code', { key: `${keyPrefix}${key++}` }, match[4]))
+        else if (match[5]) nodes.push(h('em', { key: `${keyPrefix}${key++}` }, match[5]))
         last = match.index + match[0].length
       }
-      if (last < value.length) nodes.push(value.slice(last))
-      return nodes.length === 0 ? value : nodes
+      if (last < String(text ?? '').length) nodes.push(String(text).slice(last))
+      return nodes
+    }
+
+    function renderRich(text) {
+      const source = String(text ?? '').replace(/\r\n/gu, '\n')
+      const lines = source.split('\n')
+      const blocks = []
+      let index = 0
+      let key = 0
+      while (index < lines.length) {
+        const line = lines[index]
+        if (/^```/u.test(line)) {
+          const code = []
+          index += 1
+          while (index < lines.length && !/^```/u.test(lines[index])) code.push(lines[index++])
+          index += 1
+          blocks.push(h('pre', { key: `pre${key++}` }, h('code', null, code.join('\n'))))
+          continue
+        }
+        const heading = /^(#{1,3})\s+(.+)$/u.exec(line)
+        if (heading) {
+          const level = Math.min(4, heading[1].length + 2)
+          blocks.push(h(`h${level}`, { key: `h${key++}` }, renderInline(heading[2], `h${key}`)))
+          index += 1
+          continue
+        }
+        if (/^\s*[-*]\s+/u.test(line)) {
+          const items = []
+          while (index < lines.length && /^\s*[-*]\s+/u.test(lines[index])) items.push(lines[index++].replace(/^\s*[-*]\s+/u, ''))
+          blocks.push(h('ul', { key: `ul${key++}` }, items.map((item, i) => h('li', { key: i }, renderInline(item, `li${key}-${i}`)))))
+          continue
+        }
+        if (/^\s*\d+[.)]\s+/u.test(line)) {
+          const items = []
+          while (index < lines.length && /^\s*\d+[.)]\s+/u.test(lines[index])) items.push(lines[index++].replace(/^\s*\d+[.)]\s+/u, ''))
+          blocks.push(h('ol', { key: `ol${key++}` }, items.map((item, i) => h('li', { key: i }, renderInline(item, `oli${key}-${i}`)))))
+          continue
+        }
+        if (!line.trim()) { index += 1; continue }
+        const paragraph = []
+        while (index < lines.length && lines[index].trim() && !/^(#{1,3})\s+/u.test(lines[index]) && !/^\s*[-*]\s+/u.test(lines[index]) && !/^\s*\d+[.)]\s+/u.test(lines[index]) && !/^```/u.test(lines[index])) paragraph.push(lines[index++])
+        blocks.push(h('p', { key: `p${key++}` }, renderInline(paragraph.join('\n'), `p${key}`)))
+      }
+      return blocks.length ? blocks : ''
+    }
+
+    function cleanDisplayText(text) {
+      let value = String(text ?? '')
+      value = value.replace(/\b(?:job|turn|bot|mcp|mcp-client)-[0-9a-f][0-9a-f-]{8,}\b/giu, (id) => `#${id.slice(-4)}`)
+      value = value.replace(/\b[0-9a-f]{32,64}\b/giu, (hash) => `#${hash.slice(0, 4)}`)
+      const lines = value.split('\n').filter((line) => !/^\s*(?:recebido|anotado(?: e confirmado)?|confirmado|ok(?: — standby)?|entendido|ciente)[.!]?\s*$/iu.test(line))
+      return lines.join('\n').trim()
+    }
+
+    function isAckMessage(text) {
+      return /^\s*(?:recebido|anotado(?: e confirmado)?|confirmado|ok(?: — standby)?|entendido|ciente)[.!]?\s*$/iu.test(String(text ?? '').trim())
     }
 
     function initials(name) {
@@ -547,9 +634,15 @@ window.__ModuleLoader__.load({
       const label = `Contexto: ${formatTokens(used)} de ${formatTokens(window)} tokens (${pct.toFixed(1).replace('.', ',')}%)`
       return h('span', { className: cx('bots-context', level), title: label },
         h('span', { className: 'bots-contextbar' }, h('i', { style: { width: `${pct}%` } })),
-        h('span', null, `ctx ${formatTokens(used)}/${formatTokens(window)}`)
+        h('span', { title: 'contexto da conversa' }, `contexto ${formatTokens(used)}/${formatTokens(window)}`)
       )
     }
+
+    function liveJobFor(state, botId) {
+      return (state.runtime?.jobs ?? []).find((job) => (job.fromBotId === botId || job.toBotId === botId) && ['running', 'queued', 'awaiting'].includes(job.status))
+    }
+
+    const statusPt = { queued: 'na fila', running: 'executando', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', interrupted: 'interrompido', approved: 'aprovado', denied: 'negado', expired: 'expirado', pending: 'pendente' }
 
     function statusTone(status) {
       switch (status) {
@@ -716,6 +809,10 @@ window.__ModuleLoader__.load({
       let started = false
       let es = null
       let retry = null
+      let reconnect = null
+      let liveChannel = null
+      let liveLeader = false
+      let lockRetry = null
 
       function emit() {
         for (const listener of listeners) {
@@ -745,7 +842,7 @@ window.__ModuleLoader__.load({
 
       async function load() {
         try {
-          const res = await fetch('/bots-api/bootstrap', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+          const res = await fetch('/bots-api/bootstrap', { cache: 'no-store', credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
           const json = await res.json().catch(() => ({}))
           if (!res.ok || json.ok === false) throw new Error(json.error || `HTTP ${res.status}`)
           const stateStatuses = { ...json.statuses }
@@ -789,6 +886,11 @@ window.__ModuleLoader__.load({
       }
 
       function handleEvent(event) {
+        if (event?.seq) {
+          if (Number(event.seq) <= Number(state.lastSeq || 0)) return
+          set({ lastSeq: Number(event.seq) })
+        }
+        set({ lastEventAt: Date.now() })
         switch (event.type) {
           case 'hello':
             set({ connected: true })
@@ -934,19 +1036,50 @@ window.__ModuleLoader__.load({
             void load()
           }
           es.onmessage = (message) => {
-            try { handleEvent(JSON.parse(message.data)) } catch {}
+            try {
+              const event = JSON.parse(message.data)
+              handleEvent(event)
+              if (liveLeader) liveChannel?.postMessage(event)
+            } catch {}
           }
-          es.onerror = () => set({ connected: false })
+          es.onerror = () => {
+            set({ connected: false })
+            try { es?.close() } catch {}
+            es = null
+            if (!started) return
+            clearTimeout(reconnect)
+            reconnect = setTimeout(() => connect(), 1200)
+          }
         } catch {
           set({ connected: false })
         }
+      }
+
+      function beginLive() {
+        if (typeof BroadcastChannel === 'undefined') { connect(); return }
+        if (!liveChannel) liveChannel = new BroadcastChannel('dsh-bots-live')
+        liveChannel.onmessage = (message) => { try { handleEvent(message.data) } catch {} }
+        if (!navigator.locks?.request) { connect(); return }
+        navigator.locks.request('dsh-bots-live-leader', { ifAvailable: true }, async (lock) => {
+          if (!lock) {
+            liveLeader = false
+            set({ connected: true })
+            clearTimeout(lockRetry)
+            lockRetry = setTimeout(() => beginLive(), 3000)
+            return
+          }
+          liveLeader = true
+          connect()
+          await new Promise((resolve) => window.addEventListener('beforeunload', resolve, { once: true }))
+          liveLeader = false
+        }).catch(() => { connect() })
       }
 
       function start() {
         if (started) return
         started = true
         void load()
-        connect()
+        beginLive()
         retry = setInterval(() => {
           if (!state.ready || state.error) void load()
         }, 8000)
@@ -962,6 +1095,8 @@ window.__ModuleLoader__.load({
           retry = null
         }
         started = false
+        clearTimeout(lockRetry)
+        if (liveChannel) { try { liveChannel.close() } catch {} liveChannel = null }
       }
 
       async function refreshAudit() {
@@ -1004,15 +1139,34 @@ window.__ModuleLoader__.load({
       return h('span', { className: cx('bots-chip', tone) }, h('span', { className: cx('bots-dot', tone) }), status?.label ?? statusLabel(status?.status))
     }
 
-    function StopBotButton({ store, botId, name, compact }) {
+    function StopBotButton({ store, botId, name, compact, disabled }) {
       return h('button', {
         className: cx('bots-btn', 'sm', 'danger', compact && 'stop-inline'),
-        title: `Parar a resposta de ${name}`,
+        disabled: Boolean(disabled),
+        title: disabled ? `${name} está ocioso` : `Parar a resposta de ${name}`,
         onClick: (event) => {
           event.stopPropagation()
           store.api(`bots/${botId}/stop`, {}).catch(() => {})
         }
       }, h(IconStop, { size: 12 }), compact ? null : 'Parar')
+    }
+
+    function QueueStrip({ state, botId, onSelect }) {
+      const [showDone, setShowDone] = useState(false)
+      const all = (state.runtime?.jobs ?? []).filter((job) => job.fromBotId === botId || job.toBotId === botId)
+      const jobs = all.filter((job) => showDone || !['completed'].includes(job.status))
+      if (all.length === 0) return null
+      const statusLabel = { running: 'executando', queued: 'na fila', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', interrupted: 'interrompido' }
+      const running = all.filter((job) => job.status === 'running').length
+      const queued = all.filter((job) => job.status === 'queued').length
+      return h('div', { className: 'bots-queuebar' },
+        h(IconNetwork, { size: 13 }), h('b', null, 'Fila'),
+        running ? h('span', { className: 'bots-chip warn' }, `${running} executando`) : null,
+        queued ? h('span', { className: 'bots-chip' }, `${queued} na fila`) : null,
+        h('div', { className: 'bots-spacer' }),
+        jobs.slice(-5).map((job) => h('button', { key: job.id, className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn'), title: `${job.id} · ${job.text ?? ''}`, onClick: () => onSelect?.(job) }, `${job.toName?.split(' ')[0] ?? '?'}: ${statusLabel[job.status] ?? job.status}`)),
+        all.some((job) => job.status === 'completed') ? h('button', { className: 'bots-linkbtn', onClick: () => setShowDone((value) => !value) }, showDone ? 'ocultar concluídos' : 'ver concluídos') : null
+      )
     }
 
     function Modal({ title, onClose, children, wide }) {
@@ -1166,7 +1320,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function MessageBubble({ message, botName, onReply, onOpenArtifact, onTrace, onEdit, onResend, onRetry, retryDisabled }) {
+    function MessageBubble({ message, botName, onReply, onOpenArtifact, onTrace, onEdit, onResend, onRetry, retryDisabled, recent, onContinue }) {
       const isMe = message.author.type === 'human'
       const isSystem = message.author.type === 'system'
       const name = isSystem ? 'Sistema' : isMe ? 'Você' : (botName ?? message.author.name)
@@ -1176,6 +1330,13 @@ window.__ModuleLoader__.load({
       const showFooter = !isSystem || isError
       const [copied, setCopied] = useState(false)
       const [preview, setPreview] = useState(null)
+      const [details, setDetails] = useState(false)
+      const [showAll, setShowAll] = useState(false)
+      const rawText = String(message.text ?? '')
+      const text = cleanDisplayText(rawText)
+      const long = text.length > 1100 && !showAll
+      const shownText = long ? `${text.slice(0, 1000).trimEnd()}…` : text
+      const truncated = Boolean(message.meta?.truncated) || rawText.length >= 12000
       function copyMessage() {
         const text = String(message.text ?? '')
         const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1400) }
@@ -1195,12 +1356,15 @@ window.__ModuleLoader__.load({
         if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(fallback)
         else fallback()
       }
-      return h('div', { className: cx('bots-msg', isMe && 'me', isSystem && 'system') },
+      if (!isMe && !isSystem && isAckMessage(rawText)) return null
+      return h('div', { className: cx('bots-msg', isMe && 'me', isMe && recent && 'recent', isSystem && 'system') },
         !isMe && !isSystem ? h(Avatar, { value: message.author.avatar, name, size: 28 }) : null,
         h('div', { className: 'bots-bubble', onDoubleClick: () => onReply?.(message) },
           !isMe && !isSystem ? h('div', { className: 'bots-msgauthor' }, h('b', null, name), h('span', null, clock(message.createdAt))) : null,
           reply ? h('div', { className: 'bots-reply' }, h('b', null, reply.author?.name ?? 'Mensagem'), h('div', null, String(reply.text ?? '').slice(0, 220))) : null,
-          h('div', { className: 'bots-msgtext' }, renderRich(message.text)),
+          h('div', { className: 'bots-msgtext bots-rich' }, renderRich(shownText)),
+          long ? h('button', { className: 'bots-btn sm', style: { marginTop: 6 }, onClick: () => setShowAll(true) }, 'Ver tudo') : null,
+          truncated ? h('div', { className: 'bots-truncated' }, h(IconFile, { size: 12 }), `Mensagem truncada (${rawText.length} caracteres)`, h('button', { className: 'bots-linkbtn', onClick: () => onContinue?.() }, 'Continuar')) : null,
           Array.isArray(message.attachments) && message.attachments.length > 0 ? h('div', { className: 'bots-attach' },
             message.attachments.filter((item) => item.url).map((item) => {
               const name = item.name ?? item.artifact ?? 'arquivo'
@@ -1217,6 +1381,10 @@ window.__ModuleLoader__.load({
               })
               const ext = (/\.([a-z0-9]{2,6})$/iu.exec(name)?.[1] ?? '').toUpperCase()
               const mediaLabel = /pdf/iu.test(mediaType) || ext === 'PDF' ? 'PDF' : /^audio\//iu.test(mediaType) ? 'Áudio' : /^video\//iu.test(mediaType) || ['MP4','WEBM','MOV','MKV'].includes(ext) ? 'Vídeo' : /^text\//iu.test(mediaType) || ['TXT','MD','CSV','JSON','LOG'].includes(ext) ? 'Texto' : ext || 'Arquivo'
+              if (mediaType.startsWith('video/') || ['MP4','WEBM','MOV','MKV'].includes(ext)) return h('div', { key: item.id ?? item.url, className: 'bots-videoinline' },
+                h('video', { controls: true, preload: 'metadata', src: item.url }),
+                h('button', { className: 'bots-linkbtn', onClick: () => setPreview(previewItem) }, 'Abrir / baixar')
+              )
               return h('button', { key: item.id ?? item.url, className: 'bots-filecard', onClick: () => setPreview(previewItem), title: `Abrir ${name}` },
                 h('span', { className: 'bots-filecardicon' }, h(IconFile, { size: 18 })),
                 h('span', { className: 'bots-filecardtext' }, h('b', { title: name }, name), h('small', null, `${mediaLabel}${item.size ? ` · ${formatBytes(item.size)}` : ''}`))
@@ -1226,6 +1394,7 @@ window.__ModuleLoader__.load({
           showFooter ? h('div', { className: 'bots-msgfoot' },
             h('div', { className: 'bots-msgactions' },
               h('button', { className: 'bots-msgaction', title: copied ? 'Copiado' : 'Copiar mensagem', 'aria-label': 'Copiar mensagem', onClick: copyMessage }, copied ? h(IconCheck, { size: 14 }) : h(IconCopy, { size: 14 })),
+              h('button', { className: 'bots-msgaction', title: 'Detalhes técnicos', 'aria-label': 'Detalhes técnicos', onClick: () => setDetails(true) }, '⋯'),
               !isMe && !isSystem ? h('button', { className: 'bots-msgaction', title: 'Responder a esta mensagem', 'aria-label': 'Responder a esta mensagem', onClick: () => onReply?.(message) }, h(IconReply, { size: 14 })) : null,
               isMe ? h('button', { className: 'bots-msgaction', title: 'Editar mensagem', 'aria-label': 'Editar mensagem', onClick: () => onEdit?.(message) }, h(IconEdit, { size: 14 })) : null,
               isMe ? h('button', { className: 'bots-msgaction', title: 'Reenviar mensagem', 'aria-label': 'Reenviar mensagem', onClick: () => onResend?.(message) }, h(IconReload, { size: 14 })) : null,
@@ -1235,7 +1404,11 @@ window.__ModuleLoader__.load({
             isMe ? h('span', { className: 'bots-usertime' }, clock(message.createdAt)) : trace ? h('span', { className: 'bots-msgtime', title: 'Tempo de resposta' }, h(IconClock, { size: 11 }), formatDuration(trace.durationMs)) : null
           ) : null
         ),
-        preview ? h(FilePreviewModal, { item: preview, onClose: () => setPreview(null) }) : null
+        preview ? h(FilePreviewModal, { item: preview, onClose: () => setPreview(null) }) : null,
+        details ? h(Modal, { title: 'Detalhes da mensagem', onClose: () => setDetails(false), wide: true },
+          h('pre', { className: 'bots-mono', style: { whiteSpace: 'pre-wrap', maxHeight: 520, overflow: 'auto' } }, rawText),
+          h('button', { className: 'bots-btn sm primary', onClick: () => { navigator.clipboard?.writeText(rawText); setDetails(false) } }, 'Copiar texto')
+        ) : null
       )
     }
 
@@ -1645,13 +1818,37 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ChatThread({ messages, botMap, typing, typingStatus, onSend, onReply, onOpenArtifact, placeholder, mentionOptions, onStop, stopName, onUpload, quick, onTrace, approvals = [], onApproval, permission, network = [], statuses = {} }) {
+    function WorkBand({ groups, statuses, onOpen }) {
+      const [open, setOpen] = useState(true)
+      if (!groups?.length) return null
+      const active = groups.filter((group) => !group.latest.reply).length
+      return h('div', { className: 'bots-workband' },
+        h('button', { className: 'bots-workbandhead', onClick: () => setOpen((value) => !value) },
+          h(IconNetwork, { size: 13 }), h('b', null, 'Trabalho em andamento'),
+          active ? h('span', { className: 'bots-chip warn' }, `${active} ativo${active > 1 ? 's' : ''}`) : h('span', { className: 'bots-chip ok' }, 'concluído'),
+          h('span', { className: 'bots-hint' }, open ? '▾' : '▸')
+        ),
+        open ? groups.slice(0, 6).map((group) => {
+          const status = statuses[group.latest.toBotId]
+          return h('button', { key: group.key, className: 'bots-workrow', onClick: () => onOpen(group) },
+            h('span', null, h('b', null, group.latest.fromName?.split(' ')[0]), ' → ', h('b', null, group.latest.toName?.split(' ')[0])),
+            h('span', { className: cx('bots-chip', group.latest.reply ? 'ok' : status?.status === 'error' ? 'err' : 'warn') }, group.latest.reply ? 'concluiu' : (status?.task || 'executando')),
+            h('span', { className: 'bots-hint' }, clock(group.latest.reply ? group.latest.updatedAt : group.latest.createdAt))
+          )
+        }) : null
+      )
+    }
+
+    function ChatThread({ messages, botMap, typing, typingStatus, execution, onSend, onReply, onOpenArtifact, placeholder, mentionOptions, onStop, stopName, onUpload, quick, onTrace, approvals = [], onApproval, permission, network = [], statuses = {} }) {
       const [reply, setReply] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
       const [atBottom, setAtBottom] = useState(true)
       const [droppedFiles, setDroppedFiles] = useState(null)
       const [dragActive, setDragActive] = useState(false)
       const [networkRecord, setNetworkRecord] = useState(null)
+      const [showEvents, setShowEvents] = useState(false)
+      const [query, setQuery] = useState('')
+      const [newCount, setNewCount] = useState(0)
       const dragDepth = useRef(0)
       const [, setTick] = useState(0)
       const listRef = useRef(null)
@@ -1665,6 +1862,10 @@ window.__ModuleLoader__.load({
         const el = listRef.current
         if (el) el.scrollTop = el.scrollHeight
       }, [messages.length, network.length, typing, approvals.length, atBottom])
+      useEffect(() => {
+        if (atBottom) setNewCount(0)
+        else setNewCount((value) => Math.min(99, value + 1))
+      }, [messages.length])
       const groupedNetwork = useMemo(() => {
         const groups = new Map()
         for (const record of network) {
@@ -1679,10 +1880,16 @@ window.__ModuleLoader__.load({
         }
         return [...groups.values()]
       }, [network])
-      const timeline = useMemo(() => [
-        ...messages.map((message, index) => ({ kind: 'message', message, index, at: new Date(message.createdAt).getTime() || 0 })),
-        ...groupedNetwork.map((group) => ({ kind: 'network', group, at: group.at }))
-      ].sort((a, b) => a.at - b.at), [messages, groupedNetwork])
+      const timeline = useMemo(() => {
+        const needle = query.trim().toLowerCase()
+        const visible = messages.filter((message) => {
+          if (!needle) return true
+          return `${message.text ?? ''} ${message.author?.name ?? ''}`.toLowerCase().includes(needle)
+        }).filter((message) => showEvents || !['job-result', 'job-continuation-error'].includes(message.meta?.kind))
+        const items = showEvents ? [] : visible.map((message, index) => ({ kind: 'message', message, index, at: new Date(message.createdAt).getTime() || 0 }))
+        if (showEvents) items.push(...groupedNetwork.map((group) => ({ kind: 'network', group, at: group.at })))
+        return items.sort((a, b) => a.at - b.at)
+      }, [messages, groupedNetwork, showEvents, query])
       useEffect(() => {
         if (!typing) return
         const timer = setInterval(() => setTick((value) => value + 1), 1000)
@@ -1718,6 +1925,17 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'bots-chat', onDragEnter, onDragOver, onDragLeave, onDrop },
         dragActive ? h('div', { className: 'bots-dropzone' }, h(IconUpload, { size: 28 }), h('b', null, 'Solte para anexar'), h('span', null, 'Imagens e arquivos entram como anexo no campo.')) : null,
         h('div', { className: 'bots-chatbody' },
+        h('div', { className: 'bots-chattools' },
+          h('div', { className: 'bots-seg' },
+            h('button', { className: cx('bots-segbtn', !showEvents && 'active'), onClick: () => setShowEvents(false) }, 'Conversa'),
+            h('button', { className: cx('bots-segbtn', showEvents && 'active'), onClick: () => setShowEvents(true) }, `Eventos${groupedNetwork.length ? ` (${groupedNetwork.length})` : ''}`)
+          ),
+          h('div', { className: 'bots-chatsearch' },
+            h('input', { className: 'bots-input', placeholder: 'Buscar no chat…', value: query, onChange: (event) => setQuery(event.target.value) }),
+            query ? h('button', { className: 'bots-x', onClick: () => setQuery('') }, '×') : null
+          )
+        ),
+        !showEvents ? h(WorkBand, { groups: groupedNetwork, statuses, onOpen: setNetworkRecord }) : null,
         h('div', { className: 'bots-messages', ref: listRef, onScroll: (event) => { const el = event.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48) } },
           timeline.length === 0 ? h('div', { className: 'bots-empty', style: { padding: 24 } },
             h('h3', null, 'Nenhuma mensagem ainda'),
@@ -1742,7 +1960,9 @@ window.__ModuleLoader__.load({
               onEdit: (entry) => setEditDraft({ text: entry.text, nonce: Date.now() }),
               onResend: (entry) => onSend(entry.text, null, []),
               onRetry: previousUser ? () => onSend(previousUser.text, null, []) : undefined,
-              retryDisabled: Boolean(typing)
+              onContinue: () => onSend('Continue a resposta anterior exatamente de onde parou.', null, []),
+              retryDisabled: Boolean(typing),
+              recent: message.id === [...messages].reverse().find((entry) => entry.author.type === 'human')?.id
             })
           }),
           approvals.map((approval) => h(ApprovalMessage, { key: approval.id, approval, onResolve: onApproval })),
@@ -1754,7 +1974,13 @@ window.__ModuleLoader__.load({
             )
           ) : null
         ),
-        !atBottom && messages.length > 0 ? h('button', { className: 'bots-jump', onClick: scrollToBottom, title: 'Ir para as últimas mensagens', 'aria-label': 'Ir para as últimas mensagens' }, h(IconChevronDown, { size: 18 })) : null
+        !atBottom && messages.length > 0 ? h('button', { className: 'bots-jump', onClick: scrollToBottom, title: 'Ir para as últimas mensagens', 'aria-label': 'Ir para as últimas mensagens' }, h(IconChevronDown, { size: 18 }), newCount ? h('span', { className: 'bots-jumpcount' }, newCount) : null) : null
+        ),
+        h('div', { className: 'bots-livebar' },
+          h('span', { className: cx('bots-dot', execution?.stale ? 'err' : typing ? 'busy' : 'on') }),
+          h('b', null, stopName ?? 'bot'), h('span', null, execution ? ` · executando · passo ${execution.step ?? 0} · ${formatDuration(Date.now() - (execution.startedAt ?? Date.now()))}` : ' · ocioso'),
+          h('div', { className: 'bots-spacer' }),
+          h('button', { className: 'bots-btn sm danger', disabled: !typing, title: typing ? 'Parar a execução' : 'nada em execução', onClick: onStop }, h(IconStop, { size: 11 }), 'Parar')
         ),
         h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles }),
         networkRecord ? h(InterbotModal, { group: networkRecord, onClose: () => setNetworkRecord(null) }) : null
@@ -1764,7 +1990,7 @@ window.__ModuleLoader__.load({
     function NewBotModal({ store, onClose }) {
       const [form, setForm] = useState({
         name: '', description: '', personality: 'Você é um bot autônomo, direto, curioso e prestativo. Fale em português do Brasil.',
-        provider: 'deepseek-official', model: 'deepseek-flash', computerUse: true, autonomy: 'on_call', autoLearn: false,
+        provider: 'deepseek-official', model: 'deepseek-flash', computerUse: true, autonomy: 'on_call', autoLearn: false, tokenEconomy: true,
         maxSteps: 24, maxTokensHour: 250000, maxTokensDay: 1000000
       })
       const [avatar, setAvatar] = useState(null)
@@ -1785,6 +2011,7 @@ window.__ModuleLoader__.load({
           canManage: form.canManage,
           autonomy: form.autonomy,
           autoLearn: form.autoLearn === true,
+          tokenEconomy: form.tokenEconomy !== false,
           limits: { maxSteps: form.maxSteps, maxTokensHour: form.maxTokensHour, maxTokensDay: form.maxTokensDay },
           ...(avatar ? { avatar } : {})
         }).then(() => onClose()).catch((err) => setError(err.message)).finally(() => setBusy(false))
@@ -1826,6 +2053,7 @@ window.__ModuleLoader__.load({
               h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
               h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
               ,h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.autoLearn, onChange: (e) => setForm({ ...form, autoLearn: e.target.checked }) }), 'Auto aprendizado (registrar erros)')
+              ,h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.tokenEconomy, onChange: (e) => setForm({ ...form, tokenEconomy: e.target.checked }) }), 'Economia de tokens')
             )
           ),
           h('div', { className: 'bots-grid2' },
@@ -1910,7 +2138,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function BotConfig({ store, bot, onChanged }) {
+    function BotConfig({ store, bot, onChanged, onDelete }) {
       const [form, setForm] = useState({
         name: bot.name,
         description: bot.description ?? '',
@@ -1944,6 +2172,7 @@ window.__ModuleLoader__.load({
           canManage: bot.canManage === true,
           autonomy: bot.autonomy ?? 'on_call',
           autoLearn: bot.autoLearn === true,
+          tokenEconomy: bot.tokenEconomy !== false,
           maxSteps: bot.limits?.maxSteps ?? 24,
           maxTokensHour: bot.limits?.maxTokensHour ?? 250000,
           maxTokensDay: bot.limits?.maxTokensDay ?? 1000000,
@@ -1966,11 +2195,23 @@ window.__ModuleLoader__.load({
           canManage: form.canManage,
           autonomy: form.autonomy,
           autoLearn: form.autoLearn === true,
+          tokenEconomy: form.tokenEconomy !== false,
           limits: { maxSteps: form.maxSteps, maxTokensHour: form.maxTokensHour, maxTokensDay: form.maxTokensDay },
           disabledTools: form.disabledTools
         }).then(() => { onChanged?.(); }).catch((err) => setError(err.message)).finally(() => setBusy(false))
       }
       const tools = state.toolNames ?? []
+      const dirty = form.name !== bot.name
+        || (form.description ?? '') !== (bot.description ?? '')
+        || (form.personality ?? '') !== (bot.personality ?? '')
+        || Boolean(form.tokenEconomy) !== (bot.tokenEconomy !== false)
+        || Boolean(form.computerUse) !== (bot.computerUse !== false)
+        || Boolean(form.canManage) !== (bot.canManage === true)
+        || Boolean(form.autoLearn) !== (bot.autoLearn === true)
+        || Number(form.maxSteps) !== Number(bot.limits?.maxSteps ?? 24)
+        || Number(form.maxTokensHour) !== Number(bot.limits?.maxTokensHour ?? 250000)
+        || Number(form.maxTokensDay) !== Number(bot.limits?.maxTokensDay ?? 1000000)
+        || JSON.stringify([...form.disabledTools].sort()) !== JSON.stringify([...(bot.disabledTools ?? [])].sort())
       return h('div', { className: 'bots-scroll' },
         h('div', { className: 'bots-form' },
           h('div', { className: 'bots-grid2' },
@@ -2015,8 +2256,8 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/dia (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensDay, onChange: (e) => setForm({ ...form, maxTokensDay: Number(e.target.value) }) }))
           ),
           h('div', { className: 'bots-field' },
-            h('span', { className: 'bots-label' }, 'Skill padrão'),
-            h('span', { className: 'bots-hint' }, 'caveman — respostas tersas em pt-BR, fatos técnicos intactos, economia de tokens. Para mais dados, o bot pode pedir @OutroBot no grupo ou pedir ao humano.'),
+            h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.tokenEconomy, onChange: (e) => setForm({ ...form, tokenEconomy: e.target.checked }) }), 'Economia de tokens'),
+            h('span', { className: 'bots-hint' }, 'Se marcado, as respostas ficam mais curtas. Se desmarcado, o bot fala normal e natural. Pode reduzir a qualidade de roteiros e conversas longas.')
           ),
           h('div', { className: 'bots-field' },
             h('span', { className: 'bots-label' }, 'Ferramentas disponíveis'),
@@ -2027,8 +2268,11 @@ window.__ModuleLoader__.load({
             )))
           ),
           error ? h('div', { className: 'bots-errorbox', style: { margin: 0 } }, error) : null,
-          h('div', { className: 'bots-row' },
-            h('button', { className: 'bots-btn primary', onClick: save, disabled: busy }, busy ? 'Salvando…' : 'Salvar configuração'),
+          h('div', { className: 'bots-row bots-savebar' },
+            h('button', { className: 'bots-btn primary', onClick: save, disabled: busy || !dirty }, busy ? 'Salvando…' : 'Salvar configuração'),
+            dirty ? h('span', { className: 'bots-hint' }, 'alterações não salvas') : null,
+            h('div', { className: 'bots-spacer' }),
+            onDelete ? h('button', { className: 'bots-btn sm danger', onClick: onDelete }, h(IconTrash, { size: 13 }), 'Apagar bot') : null,
             h('span', { className: 'bots-hint' }, 'Mudanças de tools/modelo reiniciam a sessão interna do bot no próximo turno.')
           )
         )
@@ -2038,6 +2282,9 @@ window.__ModuleLoader__.load({
     function BotMemory({ store, bot }) {
       const [text, setText] = useState('')
       const [memories, setMemories] = useState([])
+      const [tab, setTab] = useState('manual')
+      const [query, setQuery] = useState('')
+      const [removed, setRemoved] = useState(null)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
       const load = useCallback(() => {
@@ -2057,17 +2304,30 @@ window.__ModuleLoader__.load({
           .finally(() => setBusy(false))
       }
       function remove(memoryId) {
+        const old = memories.find((memory) => memory.id === memoryId)
         store.api(`bots/${bot.id}/memories`, { delete: memoryId })
-          .then((json) => setMemories(json.memories ?? []))
+          .then((json) => { setMemories(json.memories ?? []); if (old) setRemoved(old) })
           .catch(() => {})
+      }
+      function undoRemove() {
+        if (!removed) return
+        store.api(`bots/${bot.id}/memories`, { text: removed.text }).then((json) => { setMemories(json.memories ?? []); setRemoved(null) }).catch(() => {})
       }
       return h('div', { className: 'bots-scroll' },
         h('div', { className: 'bots-form' },
           h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Adicionar memória persistente'), h('textarea', { className: 'bots-textarea', value: text, onChange: (e) => setText(e.target.value), placeholder: 'Fato, preferência ou aprendizado que o bot deve lembrar…' })),
           h('div', { className: 'bots-row' }, h('button', { className: 'bots-btn primary', onClick: add, disabled: busy }, 'Salvar memória')),
           error ? h('div', { className: 'bots-errorbox', style: { margin: 0 } }, error) : null,
+          h('div', { className: 'bots-row' },
+            h('div', { className: 'bots-seg' },
+              h('button', { className: cx('bots-segbtn', tab === 'manual' && 'active'), onClick: () => setTab('manual') }, 'Minhas memórias'),
+              h('button', { className: cx('bots-segbtn', tab === 'auto' && 'active'), onClick: () => setTab('auto') }, 'Auto-aprendizado')
+            ),
+            h('input', { className: 'bots-input', placeholder: 'Buscar memória…', value: query, onChange: (e) => setQuery(e.target.value) }),
+            removed ? h('button', { className: 'bots-btn sm', onClick: undoRemove }, 'Desfazer') : null
+          ),
           h('div', { className: 'bots-auditlist' },
-            memories.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhuma memória ainda.') : memories.map((memory) => h('div', { key: memory.id, className: 'bots-auditrow' },
+            memories.filter((memory) => (tab === 'auto' ? memory.source === 'auto-learn' : memory.source !== 'auto-learn')).filter((memory) => !query || String(memory.text).toLowerCase().includes(query.toLowerCase())).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhuma memória nesta aba.') : memories.filter((memory) => (tab === 'auto' ? memory.source === 'auto-learn' : memory.source !== 'auto-learn')).filter((memory) => !query || String(memory.text).toLowerCase().includes(query.toLowerCase())).map((memory) => h('div', { key: memory.id, className: 'bots-auditrow' },
               h('div', { className: 'grow' }, h('div', null, memory.text), h('div', { className: 'bots-hint' }, `${memory.source} · ${new Date(memory.createdAt).toLocaleString('pt-BR')}`)),
               h('button', { className: 'bots-btn sm danger', onClick: () => remove(memory.id) }, 'Apagar')
             ))
@@ -2146,6 +2406,7 @@ window.__ModuleLoader__.load({
       const messages = (state.interbot ?? [])
         .filter((message) => existing.has(message.fromBotId) && existing.has(message.toBotId))
         .filter((message) => !filter || message.fromBotId === filter || message.toBotId === filter)
+        .filter((message) => !isAckMessage(message.text))
       return h('div', { className: 'bots-scroll' },
         h('div', { className: 'bots-lock', style: { marginBottom: 12 } },
           h(IconNetwork, { size: 18 }),
@@ -2182,6 +2443,9 @@ window.__ModuleLoader__.load({
       const [botIds, setBotIds] = useState('*')
       const [tools, setTools] = useState('*')
       const [token, setToken] = useState(null)
+      const [showToken, setShowToken] = useState(false)
+      const [showRevoked, setShowRevoked] = useState(false)
+      const [copied, setCopied] = useState(false)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
       async function refresh() {
@@ -2210,6 +2474,7 @@ window.__ModuleLoader__.load({
         } catch (cause) { setError(cause.message) } finally { setBusy(false) }
       }
       async function revoke(id) {
+        if (!window.confirm('Revogar esta credencial agora?')) return
         setBusy(true); setError(null)
         try { const json = await store.api(`mcp/clients/${id}/revoke`, {}); setMcp(json.mcp) } catch (cause) { setError(cause.message) } finally { setBusy(false) }
       }
@@ -2219,27 +2484,28 @@ window.__ModuleLoader__.load({
           h(IconNetwork, { size: 18 }), h('strong', null, 'Servidor MCP'),
           h('span', { className: 'bots-hint' }, mcp.enabled ? 'ativo' : 'desativado'),
           h('div', { className: 'bots-spacer' }),
-          h('button', { className: cx('bots-btn sm', !mcp.enabled && 'primary'), onClick: toggle, disabled: busy }, mcp.enabled ? 'Desativar' : 'Ativar')
+          h('button', { className: cx('bots-btn sm', !mcp.enabled && 'primary'), onClick: () => { if (mcp.enabled && !window.confirm('Desativar o servidor MCP?')) return; void toggle() }, disabled: busy }, mcp.enabled ? 'Desativar' : 'Ativar')
         ),
         h('div', { className: 'bots-form bots-mcpform' },
           h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Endpoint'), h('code', { className: 'bots-mcpcode' }, endpoint)),
           h('div', { className: 'bots-hint' }, 'Autenticação por Bearer token. Cada cliente vê apenas os bots e ferramentas permitidos; conversas MCP são isoladas por cliente.'),
           error ? h('div', { className: 'bots-errorbox' }, error) : null,
           h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Criar credencial de cliente'),
-            h('div', { className: 'bots-row' }, h('input', { className: 'bots-input', value: name, onChange: (e) => setName(e.target.value), placeholder: 'ex.: Claude Desktop' }), h('button', { className: 'bots-btn primary', onClick: create, disabled: busy || !name.trim() }, 'Gerar credencial')),
-            h('div', { className: 'bots-grid2' }, h('input', { className: 'bots-input', value: botIds, onChange: (e) => setBotIds(e.target.value), placeholder: 'bots: * ou id1,id2' }), h('input', { className: 'bots-input', value: tools, onChange: (e) => setTools(e.target.value), placeholder: 'tools: * ou list_bots,send_message' }))),
+            h('div', { className: 'bots-row' }, h('input', { className: 'bots-input', value: name, onChange: (e) => setName(e.target.value), placeholder: 'ex.: Claude Desktop' }), h('button', { className: 'bots-btn primary', onClick: create, disabled: busy || !name.trim(), title: name.trim() ? 'Gerar token' : 'Digite um nome para gerar' }, 'Gerar credencial')),
+            h('div', { className: 'bots-grid2' }, h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Bots permitidos'), h('input', { className: 'bots-input', value: botIds, onChange: (e) => setBotIds(e.target.value), placeholder: '* ou id1,id2' })), h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Ferramentas permitidas'), h('input', { className: 'bots-input', value: tools, onChange: (e) => setTools(e.target.value), placeholder: '* ou list_bots,send_message' })))),
           token ? h('div', { className: 'bots-mcpsecret' },
             h('b', null, 'Copie agora — não será mostrado de novo'),
-            h('code', null, token),
+            h('div', { className: 'bots-row' }, h('code', null, showToken ? token : `${token.slice(0, 12)}••••••••`), h('button', { className: 'bots-btn sm', onClick: () => setShowToken(!showToken) }, showToken ? 'Ocultar' : 'Revelar'), h('button', { className: 'bots-btn sm', onClick: () => { navigator.clipboard?.writeText(token); setCopied(true) } }, copied ? 'Copiado' : 'Copiar')),
             h('div', { className: 'bots-hint' }, 'ex.: Authorization: Bearer <token>')
           ) : null,
           h('h3', null, 'Clientes'),
-          (mcp.clients ?? []).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum cliente conectado.') : (mcp.clients ?? []).map((client) => h('div', { key: client.id, className: 'bots-mcpcclient' },
+          (mcp.clients ?? []).filter((client) => showRevoked || !client.revokedAt).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum cliente conectado.') : (mcp.clients ?? []).filter((client) => showRevoked || !client.revokedAt).map((client) => h('div', { key: client.id, className: 'bots-mcpcclient' },
             h('div', { className: 'bots-runtimetop' }, h('b', null, client.name), h('span', { className: cx('bots-chip', client.revokedAt ? 'err' : 'ok') }, client.revokedAt ? 'revogado' : 'ativo')),
             h('div', { className: 'bots-hint bots-mono' }, client.id),
             h('div', { className: 'bots-hint' }, `bots: ${(client.botIds ?? []).join(', ')} · ferramentas: ${(client.tools ?? []).join(', ')} · ${client.lastUsedAt ? `usado ${new Date(client.lastUsedAt).toLocaleString('pt-BR')}` : 'nunca usado'}`),
             !client.revokedAt ? h('button', { className: 'bots-btn sm danger', onClick: () => revoke(client.id), disabled: busy }, 'Revogar') : null
           )),
+          h('div', { className: 'bots-row' }, h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: showRevoked, onChange: (e) => setShowRevoked(e.target.checked) }), 'Mostrar revogados')),
           h('div', { className: 'bots-mcphelp' },
             h('b', null, 'Claude Desktop / cliente MCP remoto'),
             h('pre', null, `{\n  "mcpServers": {\n    "dsh-bots": {\n      "command": "npx",\n      "args": [\n        "-y", "mcp-remote", "${endpoint}",\n        "--header", "Authorization: Bearer SEU_TOKEN"\n      ]\n    }\n  }\n}`)
@@ -2289,18 +2555,18 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'bots-runtimegrid' },
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Turnos'), data.turns.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum turno durável ainda.') : data.turns.map((turn) => h('div', { key: turn.id, className: 'bots-runtimeitem' },
-            h('div', { className: 'bots-runtimetop' }, h('b', null, botName(turn.botId)), h('span', { className: cx('bots-chip', turn.status === 'completed' ? 'ok' : turn.status === 'failed' ? 'err' : 'warn') }, turn.status), h('span', { className: 'bots-hint' }, clock(turn.createdAt))),
-            h('div', { className: 'bots-hint bots-mono' }, `${turn.id}${turn.parentTurnId ? ` · parent ${turn.parentTurnId}` : ''}`),
+            h('div', { className: 'bots-runtimetop' }, h('b', null, botName(turn.botId)), h('span', { className: cx('bots-chip', turn.status === 'completed' ? 'ok' : turn.status === 'failed' ? 'err' : 'warn') }, statusPt[turn.status] ?? turn.status), h('span', { className: 'bots-hint' }, new Date(turn.createdAt).toLocaleString('pt-BR'))),
+            h('div', { className: 'bots-hint bots-mono', title: turn.id }, `#${String(turn.id).slice(-8)}${turn.parentTurnId ? ` · pai #${String(turn.parentTurnId).slice(-4)}` : ''}`),
             h('div', { className: 'bots-hint' }, `passo ${turn.step ?? 0}${turn.checkpoint ? ` · checkpoint ${turn.checkpoint.phase}` : ''}${turn.error ? ` · ${turn.error}` : ''}`),
             ['interrupted', 'failed'].includes(turn.status) ? h('button', { className: 'bots-btn sm', onClick: () => resume(turn), disabled: busy }, 'Retomar') : null
           ))),
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Jobs interbot'), data.jobs.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum job ainda.') : data.jobs.map((job) => h('div', { key: job.id, className: 'bots-runtimeitem' },
-            h('div', { className: 'bots-runtimetop' }, h('b', null, `${job.fromName} → ${job.toName}`), h('span', { className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn') }, job.status)),
-            h('div', { className: 'bots-hint bots-mono' }, job.id),
+            h('div', { className: 'bots-runtimetop' }, h('b', null, `${job.fromName} → ${job.toName}`), h('span', { className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn') }, statusPt[job.status] ?? job.status)),
+            h('div', { className: 'bots-hint bots-mono', title: job.id }, `${job.fromName} · #${String(job.id).slice(-8)}`), h('div', { className: 'bots-hint' }, new Date(job.createdAt).toLocaleString('pt-BR')),
             h('div', { className: 'bots-hint' }, job.result ? String(job.result).slice(0, 180) : job.error ?? '')
           ))),
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Aprovações'), data.approvals.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhuma aprovação registrada.') : data.approvals.map((approval) => h('div', { key: approval.id, className: 'bots-runtimeitem' },
-            h('div', { className: 'bots-runtimetop' }, h('b', null, approval.tool), h('span', { className: cx('bots-chip', approval.status === 'approved' ? 'ok' : approval.status === 'denied' || approval.status === 'expired' ? 'err' : 'warn') }, approval.status)),
+            h('div', { className: 'bots-runtimetop' }, h('b', null, approval.tool), h('span', { className: cx('bots-chip', approval.status === 'approved' ? 'ok' : approval.status === 'denied' || approval.status === 'expired' ? 'err' : 'warn') }, statusPt[approval.status] ?? approval.status)),
             h('div', { className: 'bots-hint' }, `${botName(approval.botId)}${approval.turnId ? ` · ${approval.turnId}` : ''}${approval.result ? ` · ${approval.result}` : ''}`)
           ))),
           h('div', { className: 'bots-runtimecol bots-runtimeevents' }, h('h3', null, 'Eventos (reconstrução da execução)'),
@@ -2346,21 +2612,6 @@ window.__ModuleLoader__.load({
               preview: image ? attachment.url : null
             })
           }
-          const body = String(message.text ?? '').trim()
-          if (body) {
-            const date = new Date(message.createdAt)
-            const stamp = Number.isNaN(date.getTime()) ? 'data' : date.toISOString().slice(0, 16).replace(/[:T]/gu, '-')
-            list.push({
-              id: `t:${message.id}`,
-              kind: 'text',
-              name: safeName(`${message.author?.name ?? 'mensagem'} — ${stamp}.txt`),
-              size: new TextEncoder().encode(body).length,
-              author: message.author?.name ?? '—',
-              createdAt: message.createdAt,
-              text: body,
-              preview: null
-            })
-          }
         }
         return list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
       }, [messages])
@@ -2389,7 +2640,7 @@ window.__ModuleLoader__.load({
       const kindLabel = { image: 'Imagem', text: 'Texto', file: 'Arquivo' }
       return h('div', { className: 'bots-scroll bots-library' },
         h('div', { className: 'bots-libhead' },
-          h('div', null, h('h3', null, `Biblioteca — ${title}`), h('p', { className: 'bots-hint' }, `${items.length} itens deste chat. Download direto, sem links.`)),
+          h('div', null, h('h3', null, `Biblioteca — ${title}`), h('p', { className: 'bots-hint' }, `${items.length} arquivos deste chat. Conversas não entram na biblioteca.`)),
           h('input', { className: 'bots-search', value: query, onChange: (event) => setQuery(event.target.value), placeholder: 'Buscar na biblioteca…' })
         ),
         h('div', { className: 'bots-libfilters' }, [['all', 'Todos'], ['image', 'Imagens'], ['text', 'Textos'], ['file', 'Arquivos']].map(([key, label]) => h('button', { key, className: cx('bots-libchip', filter === key && 'active'), onClick: () => setFilter(key) }, label))),
@@ -2408,6 +2659,20 @@ window.__ModuleLoader__.load({
         ),
         preview ? h(FilePreviewModal, { item: preview, onClose: () => setPreview(null) }) : null
       )
+    }
+
+    class PanelBoundary extends React.Component {
+      constructor(props) { super(props); this.state = { error: null } }
+      static getDerivedStateFromError(error) { return { error } }
+      componentDidCatch(error, info) { console.error('[bots] painel falhou:', this.props.name, error, info) }
+      render() {
+        if (!this.state.error) return this.props.children
+        return h('div', { className: 'bots-errorbox bots-panelerror' },
+          h('b', null, `Não foi possível carregar ${this.props.name ?? 'este painel'}`),
+          h('div', { className: 'bots-hint' }, String(this.state.error?.message ?? this.state.error)),
+          h('button', { className: 'bots-btn sm', onClick: () => this.setState({ error: null }) }, 'Tentar de novo')
+        )
+      }
     }
 
     function ExecutionPanel({ store, bot, execution }) {
@@ -2462,11 +2727,14 @@ window.__ModuleLoader__.load({
       const [confirm, setConfirm] = useState(false)
       const [exportText, setExportText] = useState(null)
       const [traceMessage, setTraceMessage] = useState(null)
+      const [jobDetail, setJobDetail] = useState(null)
       const [permissionState, setPermissionState] = useState({ busy: false, needsPassword: false, error: null })
       const messages = state.messages[`d:${bot.id}`] ?? []
+      const execution = state.executions?.[bot.id] ?? null
       const status = state.statuses[bot.id] ?? bot.status
+      const liveJob = liveJobFor(state, bot.id)
       const liveTyping = state.directTyping[bot.id]
-      const active = ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status) || Boolean(liveTyping)
+      const active = Boolean(liveJob) || ['thinking', 'using_computer', 'waiting_computer'].includes(status?.status) || Boolean(liveTyping)
       const typing = liveTyping || (active ? bot.name : null)
       const botMap = useMemo(() => new Map(state.bots.map((item) => [item.id, item.name])), [state.bots])
       const approvals = state.approvals.filter((approval) => approval.botId === bot.id && !approval.groupId)
@@ -2506,27 +2774,27 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'bots-spacer' }),
           h('div', { className: 'bots-actions' },
-            active
-              ? h(StopBotButton, { store, botId: bot.id, name: bot.name })
-              : h('button', { className: 'bots-btn sm', title: bot.paused ? 'Retomar o bot: volta a aceitar mensagens e rotinas' : 'Pausar o bot: impede novas respostas até retomar', onClick: () => store.api(`bots/${bot.id}/${bot.paused ? 'resume' : 'pause'}`, {}).catch(() => {}) }, bot.paused ? h(IconPlay, { size: 13 }) : h(IconPause, { size: 13 }), bot.paused ? 'Retomar bot' : 'Pausar bot'),
-            h('button', { className: 'bots-btn sm', onClick: exportBot }, h(IconDown, { size: 13 }), 'Exportar'),
-            h('button', { className: 'bots-btn sm danger', onClick: () => setConfirm(true) }, h(IconTrash, { size: 13 }), 'Apagar')
+            h(StopBotButton, { store, botId: bot.id, name: bot.name, disabled: !active }),
+            h('button', { className: 'bots-btn sm', title: bot.paused ? 'Retomar o bot: volta a aceitar mensagens e rotinas' : 'Pausar o bot: impede novas respostas até retomar', onClick: () => store.api(`bots/${bot.id}/${bot.paused ? 'resume' : 'pause'}`, {}).catch(() => {}) }, bot.paused ? h(IconPlay, { size: 13 }) : h(IconPause, { size: 13 }), bot.paused ? 'Retomar bot' : 'Pausar bot'),
+            h('button', { className: 'bots-btn sm', onClick: exportBot }, h(IconDown, { size: 13 }), 'Exportar')
           )
         ),
+        h(QueueStrip, { state, botId: bot.id, onSelect: setJobDetail }),
         h('div', { className: 'bots-subtabs' },
           ['chat', 'config', 'memory', 'routines', 'library'].map((key) => h('button', { key, className: cx('bots-subtab', tab === key && 'active'), onClick: () => setTab(key) }, key === 'chat' ? 'Chat 1:1' : key === 'config' ? 'Configuração' : key === 'memory' ? 'Memória' : key === 'routines' ? 'Rotinas' : 'Biblioteca'))
         ),
-        tab === 'routines' ? h(BotRoutines, { store, bot }) : tab === 'chat' ? h(ChatThread, {
+        tab === 'routines' ? h(PanelBoundary, { name: 'Rotinas' }, h(BotRoutines, { store, bot })) : tab === 'chat' ? h(PanelBoundary, { name: 'Chat' }, h(ChatThread, {
           messages,
           botMap,
           typing,
+          typingStatus: status,
+          execution,
           onSend: send,
           onOpenArtifact,
           placeholder: `Mensagem para ${bot.name}… use @OutroBot para chamar outro bot`,
           mentionOptions: state.bots.filter((item) => item.id !== bot.id).map((item) => ({ name: item.name, description: item.description, avatar: item.avatar, canManage: item.canManage })),
-          onStop: active ? () => store.api(`bots/${bot.id}/stop`, {}).catch(() => {}) : undefined,
+          onStop: () => store.api(`bots/${bot.id}/stop`, {}).catch(() => {}),
           stopName: bot.name,
-          typingStatus: status,
           approvals,
           network,
           statuses: state.statuses,
@@ -2552,7 +2820,15 @@ window.__ModuleLoader__.load({
             onSave: (patch) => store.api(`bots/${bot.id}`, patch).catch(() => {}),
             onOpenConfig: () => setTab('config')
           }
-        }) : tab === 'config' ? h(BotConfig, { store, bot, onChanged: () => {} }) : tab === 'memory' ? h(BotMemory, { store, bot }) : h(LibraryPanel, { messages, title: bot.name }),
+        })) : tab === 'config' ? h(PanelBoundary, { name: 'Configuração' }, h(BotConfig, { store, bot, onChanged: () => {}, onDelete: () => setConfirm(true) })) : tab === 'memory' ? h(PanelBoundary, { name: 'Memória' }, h(BotMemory, { store, bot })) : h(PanelBoundary, { name: 'Biblioteca' }, h(LibraryPanel, { messages, title: bot.name })),
+        jobDetail ? h(Modal, { title: `Job ${jobDetail.id}`, onClose: () => setJobDetail(null), wide: true },
+          h('div', { className: 'bots-form' },
+            h('div', null, h('b', null, 'Tarefa'), h('pre', { className: 'bots-mono', style: { whiteSpace: 'pre-wrap' } }, jobDetail.text ?? '(sem texto)')),
+            h('div', null, h('b', null, 'Estado'), h('div', null, jobDetail.status), h('div', { className: 'bots-hint' }, `${clock(jobDetail.createdAt)} · ${jobDetail.fromName} → ${jobDetail.toName}`)),
+            jobDetail.error ? h('div', { className: 'bots-errorbox' }, jobDetail.error) : null,
+            jobDetail.result ? h('pre', { className: 'bots-mono', style: { whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' } }, jobDetail.result) : null
+          )
+        ) : null,
         confirm ? h(ConfirmModal, {
           title: 'Apagar bot',
           text: `Apagar ${bot.name}? O histórico do chat some e ele sai dos grupos.`,
@@ -2563,8 +2839,10 @@ window.__ModuleLoader__.load({
         }) : null,
         traceMessage ? h(TraceModal, { message: traceMessage, onClose: () => setTraceMessage(null) }) : null,
         exportText ? h(Modal, { title: `Exportar ${bot.name}`, onClose: () => setExportText(null) },
-          h('pre', { className: 'bots-mono', style: { maxHeight: 420, overflow: 'auto', background: 'var(--dsw-alias-bg-layer-2,#f9fafb)', padding: 10, borderRadius: 8 } }, exportText),
+          h('div', { className: 'bots-hint' }, 'O JSON inclui o system prompt completo do bot. Baixe ou copie com cuidado.'),
+          h('pre', { className: 'bots-mono', style: { maxHeight: 420, overflow: 'auto', background: 'rgba(255,255,255,.04)', color: '#dfe7f2', border: '1px solid var(--b-line)', padding: 10, borderRadius: 8 } }, exportText),
           h('div', { className: 'bots-row', style: { justifyContent: 'flex-end' } },
+            h('button', { className: 'bots-btn', onClick: () => { const blob = new Blob([exportText], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `${bot.name.replace(/[^a-z0-9]+/giu, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000) } }, 'Baixar .json'),
             h('button', { className: 'bots-btn primary', onClick: () => { navigator.clipboard?.writeText(exportText); setExportText(null) } }, 'Copiar JSON')
           )
         ) : null
@@ -2583,11 +2861,12 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'bots-list' },
           bots.length === 0 ? h('div', { className: 'bots-empty' }, h('p', null, query ? 'Nenhum bot encontrado.' : 'Nenhum bot ainda. Crie o primeiro.')) : bots.map((bot) => {
-            const status = state.statuses[bot.id] ?? bot.status
+            const job = liveJobFor(state, bot.id)
+            const status = job ? { status: 'thinking', task: job.status === 'queued' ? 'na fila' : `executando ${job.toName?.split(' ')[0] ?? ''}`, since: job.startedAt ?? job.createdAt } : (state.statuses[bot.id] ?? bot.status)
             return h('div', { key: bot.id, className: cx('bots-card', selectedBotId === bot.id && 'active'), onClick: () => onSelect(bot.id) },
               h(Avatar, { value: bot.avatar, name: bot.name }),
               h('div', { className: 'bots-card-main' },
-                h('div', { className: 'bots-card-top' }, h('div', { className: 'bots-name' }, bot.name), h('div', { className: 'bots-spacer' }), h(StatusChip, { status })),
+                h('div', { className: 'bots-card-top' }, h('div', { className: 'bots-name', title: bot.name }, bot.name), bot.tokenEconomy ? h('span', { className: 'bots-chip', title: 'Economia de tokens ativa' }, 'eco') : null, h('div', { className: 'bots-spacer' }), h(StatusChip, { status })),
                 h('div', { className: 'bots-sub' }, bot.currentTask || bot.description || 'sem tarefa atual'),
                 h('div', { className: 'bots-hint', style: { marginTop: 2 } }, `${timeAgo(bot.lastActivityAt)} · ${bot.model?.model ?? ''}${bot.computerUse ? ' · desktop' : ''}`)
               )
@@ -2640,6 +2919,7 @@ window.__ModuleLoader__.load({
       const [settings, setSettings] = useState(false)
       const [confirmDelete, setConfirmDelete] = useState(false)
       const [traceMessage, setTraceMessage] = useState(null)
+      const [jobDetail, setJobDetail] = useState(null)
       const [permissionState, setPermissionState] = useState({ busy: false, needsPassword: false, error: null })
       const [groupTab, setGroupTab] = useState('chat')
       const approvals = state.approvals.filter((approval) => approval.groupId === group.id)
@@ -2678,6 +2958,8 @@ window.__ModuleLoader__.load({
           messages,
           botMap,
           typing,
+          typingStatus: status,
+          execution,
           onSend: send,
           onOpenArtifact,
           placeholder: group.paused ? 'Grupo pausado — envie para retomar…' : 'Escreva para o grupo… use @Nome para chamar um bot',
@@ -2888,8 +3170,10 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = useState('all')
       const [query, setQuery] = useState('')
       const [preview, setPreview] = useState(null)
+      const [expanded, setExpanded] = useState(null)
+      const [showHandshake, setShowHandshake] = useState(false)
       useEffect(() => { store.refreshAudit() }, [state.lastAuditAt])
-      const rows = (state.audit ?? []).filter((row) => {
+      const rows = (state.audit ?? []).filter((row) => !(!showHandshake && row.kind === 'mcp' && /initialize|tools\/list|notifications/iu.test(String(row.tool ?? '')))).filter((row) => {
         if (filter === 'approvals') return row.kind === 'approval' || row.kind === 'approval-result'
         if (filter === 'computer') return row.kind === 'computer'
         if (filter === 'tools') return row.kind === 'tool'
@@ -2900,7 +3184,8 @@ window.__ModuleLoader__.load({
           h('strong', null, 'Aprovações pendentes'),
           h('span', { className: 'bots-hint' }, 'Ações de risco ficam bloqueadas até você decidir.'),
           h('div', { className: 'bots-spacer' }),
-          h('button', { className: 'bots-btn sm', onClick: () => store.refreshAudit() }, 'Atualizar')
+          h('button', { className: 'bots-btn sm', onClick: () => store.refreshAudit() }, 'Atualizar'),
+          h('button', { className: 'bots-btn sm', onClick: () => { const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'auditoria-bots.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000) } }, 'Exportar')
         ),
         state.approvals.length === 0 ? h('div', { className: 'bots-hint', style: { marginBottom: 12 } }, 'Nenhuma aprovação pendente.') : state.approvals.map((approval) => h('div', { key: approval.id, className: 'bots-auditrow', style: { marginBottom: 6 } },
           h('div', { className: 'grow' },
@@ -2917,16 +3202,17 @@ window.__ModuleLoader__.load({
             h('option', { value: 'tools' }, 'Ferramentas'),
             h('option', { value: 'approvals' }, 'Aprovações')
           ),
-          h('input', { className: 'bots-search', placeholder: 'Filtrar auditoria…', value: query, onChange: (e) => setQuery(e.target.value) })
+          h('input', { className: 'bots-search', placeholder: 'Filtrar auditoria…', value: query, onChange: (e) => setQuery(e.target.value) }),
+          h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: showHandshake, onChange: (e) => setShowHandshake(e.target.checked) }), 'handshake MCP')
         ),
         h('div', { className: 'bots-auditlist' },
           rows.length === 0 ? h('div', { className: 'bots-hint' }, 'Nada registrado.') : rows.map((row) => {
             const bot = state.bots.find((candidate) => candidate.id === row.botId)
             return h('div', { key: row.id, className: 'bots-auditrow' },
               h('span', { className: cx('bots-dot', row.isError ? 'err' : row.kind === 'approval' ? 'warn' : 'on') }),
-              h('div', { className: 'grow' },
+              h('div', { className: 'grow', style: { cursor: 'pointer' }, onClick: () => setExpanded(expanded === row.id ? null : row.id) },
                 h('div', null, h('b', null, bot?.name ?? 'sistema'), ' · ', h('span', { className: 'bots-tag' }, row.kind), row.tool ? ` · ${row.tool}` : '', row.risk ? ` · ${row.risk}` : ''),
-                h('div', { className: 'bots-hint' }, `${new Date(row.at).toLocaleString('pt-BR')} · ${String(row.result ?? '').slice(0, 220)}`)
+                h('div', { className: 'bots-hint' }, `${new Date(row.at).toLocaleString('pt-BR')} · ${String(row.result ?? '').slice(0, expanded === row.id ? 4000 : 220)}`)
               ),
               row.kind === 'computer' && (row.after || row.before) ? h('img', { src: `/bots-api/artifacts/${row.after ?? row.before}`, style: { width: 70, height: 44, objectFit: 'cover', borderRadius: 5, cursor: 'pointer' }, onClick: () => onOpenArtifact?.(row.after ?? row.before), alt: 'print', onError: (e) => { e.currentTarget.style.display = 'none' } }) : null
             )
@@ -2952,7 +3238,9 @@ window.__ModuleLoader__.load({
       const [importBot, setImportBot] = useState(false)
       const [killConfirm, setKillConfirm] = useState(false)
       const [artifact, setArtifact] = useState(null)
+      const [, setClockTick] = useState(0)
       useEffect(() => { store.start() }, [store])
+      useEffect(() => { const timer = setInterval(() => setClockTick((value) => value + 1), 1000); return () => clearInterval(timer) }, [])
       useEffect(() => {
         if (!selectedBotId && state.bots[0]) setSelectedBotId(state.bots[0].id)
         if (selectedBotId && !state.bots.some((bot) => bot.id === selectedBotId)) setSelectedBotId(state.bots[0]?.id ?? null)
@@ -2978,7 +3266,7 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('div', { className: 'bots-header' },
           h('div', { className: 'bots-title' }, h(BotsIcon, { size: 18, active: true }), 'Bots'),
-          h('span', { className: 'bots-pill' }, h('span', { className: cx('bots-dot', state.connected ? 'on' : 'warn') }), state.connected ? 'tempo real' : 'reconectando'),
+          (() => { const age = state.lastEventAt ? Math.round((Date.now() - state.lastEventAt) / 1000) : null; const stale = state.connected && age !== null && age > 15; return h('span', { className: 'bots-pill', title: age === null ? 'nenhum evento recebido' : `último evento há ${age}s` }, h('span', { className: cx('bots-dot', stale ? 'warn' : state.connected ? 'on' : 'warn') }), state.connected ? (stale ? `desatualizado há ${age}s` : 'ao vivo') : 'reconectando', !state.connected || stale ? h('button', { className: 'bots-linkbtn', onClick: () => store.load() }, 'Recarregar') : null) })(),
           lock?.human ? h('span', { className: 'bots-pill' }, h('span', { className: 'bots-dot warn' }), 'você no desktop') : holder ? h('span', { className: 'bots-pill' }, h('span', { className: 'bots-dot busy' }), `${holder.name} no desktop`) : h('span', { className: 'bots-pill' }, h('span', { className: `bots-dot ${lock?.available ? 'on' : ''}` }), lock?.available ? 'desktop livre' : 'desktop desligado'),
           approvals > 0 ? h('button', { className: 'bots-btn sm', style: { borderColor: '#fde68a', background: '#fffbeb', color: '#b45309' }, onClick: () => { setTab('audit'); store.refreshAudit() } }, `${approvals} aprovação(ões)`) : null,
           h('div', { className: 'bots-spacer' }),
@@ -3002,12 +3290,12 @@ window.__ModuleLoader__.load({
               h('button', { className: 'bots-btn primary', onClick: () => setNewBot(true) }, h(IconPlus, { size: 14 }), 'Criar primeiro bot')
             )
           )
-        ) : tab === 'groups' ? h(GroupsPage, { store, onOpenArtifact: setArtifact })
-          : tab === 'network' ? h(NetworkPage, { store })
-            : tab === 'desktop' ? h(DesktopPage, { store, onOpenArtifact: setArtifact })
-              : tab === 'runtime' ? h(RuntimePage, { store })
-              : tab === 'mcp' ? h(McpPage, { store })
-              : h(AuditPage, { store, onOpenArtifact: setArtifact }),
+        ) : tab === 'groups' ? h(PanelBoundary, { name: 'Grupos' }, h(GroupsPage, { store, onOpenArtifact: setArtifact }))
+          : tab === 'network' ? h(PanelBoundary, { name: 'Rede' }, h(NetworkPage, { store }))
+            : tab === 'desktop' ? h(PanelBoundary, { name: 'Desktop' }, h(DesktopPage, { store, onOpenArtifact: setArtifact }))
+              : tab === 'runtime' ? h(PanelBoundary, { name: 'Runtime' }, h(RuntimePage, { store }))
+              : tab === 'mcp' ? h(PanelBoundary, { name: 'MCP' }, h(McpPage, { store }))
+              : h(PanelBoundary, { name: 'Auditoria' }, h(AuditPage, { store, onOpenArtifact: setArtifact })),
         newBot ? h(NewBotModal, { store, onClose: () => setNewBot(false) }) : null,
         importBot ? h(ImportBotModal, { store, onClose: () => setImportBot(false) }) : null,
         killConfirm ? h(ConfirmModal, {

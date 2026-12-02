@@ -106,57 +106,32 @@ test('reinícios repetidos não recriam um turno já concluído', async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-test('continuação automática sobrevive a unload e conclui uma vez', async () => {
+test('job encerrado não sobrevive como continuação automática após unload', async () => {
   const { root, store, durable } = await setup()
   const parent = await bot(store, 'Parent Crash')
   const worker = await bot(store, 'Worker Crash')
-  let parentContinuationCalls = 0
-  let continuationStartedResolve
-  const continuationStarted = new Promise((resolve) => { continuationStartedResolve = resolve })
-  const ctx = {
-    llm: {
-      async *stream(options) {
-        const prompt = String(options.messages?.[0]?.content?.[0]?.text ?? '')
-        if (prompt.includes('CONTINUAÇÃO AUTOMÁTICA')) {
-          parentContinuationCalls += 1
-          if (parentContinuationCalls === 1) {
-            continuationStartedResolve()
-            await new Promise((resolve, reject) => {
-              options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-            })
-          }
-          yield { type: 'block-end', block: { type: 'text', text: `continuado-${parentContinuationCalls}` } }
-          yield { type: 'finish', reason: { kind: 'stop' } }
-        } else if (prompt.includes('MENSAGEM DIRETA')) {
-          yield { type: 'block-end', block: { type: 'text', text: 'worker ok' } }
-          yield { type: 'finish', reason: { kind: 'stop' } }
-        } else {
-          yield { type: 'block-end', block: { type: 'text', text: 'parent ok' } }
-          yield { type: 'finish', reason: { kind: 'stop' } }
-        }
-      }
-    },
-    get() { return null }
-  }
+  const ctx = { llm: { async *stream(options) {
+    const prompt = String(options.messages?.[0]?.content?.[0]?.text ?? '')
+    if (prompt.includes('MENSAGEM DIRETA')) { yield { type: 'block-end', block: { type: 'text', text: 'worker ok' } }; yield { type: 'finish', reason: { kind: 'stop' } } }
+    else { yield { type: 'block-end', block: { type: 'text', text: 'parent ok' } }; yield { type: 'finish', reason: { kind: 'stop' } } }
+  } }, get() { return null } }
   const first = runner(store, durable, ctx)
   const parentTurn = await first.runTurn(parent, { prompt: 'inicial', chatKey: chatKeyForBot(parent.id) })
   const sent = await first.sendInterbot(parent, worker, 'delegar', { wait: false, parentTurnId: parentTurn.turnId })
-  await Promise.race([continuationStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+  let job
+  for (let i = 0; i < 100; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    job = durable.getJob(sent.jobId)
+    if (job?.continuationStatus === 'skipped') break
+  }
+  assert.equal(job.continuationStatus, 'skipped')
+  assert.equal(job.continuationTurnId, null)
   await first.dispose()
   const reloaded = new DurableRuntime(root); await reloaded.load(); reloaded.markOrphans()
   const second = runner(store, reloaded, ctx)
   await second.recover()
-  let job
-  for (let i = 0; i < 150; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    job = reloaded.getJob(sent.jobId)
-    if (job?.continuationStatus === 'completed' || job?.continuationStatus === 'failed') break
-  }
-  assert.equal(job.continuationStatus, 'completed')
-  const continuationMessages = store.getMessages(chatKeyForBot(parent.id), 50).filter((message) => message.meta?.jobId === sent.jobId && message.meta?.continuation)
-  assert.equal(continuationMessages.length, 1, 'a continuação deve aparecer uma única vez')
-  await reloaded.close()
-  await fs.rm(root, { recursive: true, force: true })
+  assert.equal(reloaded.listTurns({ limit: 100 }).filter((turn) => turn.kind === 'job-continuation').length, 0)
+  await reloaded.close(); await fs.rm(root, { recursive: true, force: true })
 })
 
 test('limites 0 significam ilimitado de fato', async () => {
@@ -448,5 +423,86 @@ test('especialista root não pede aprovação humana para ação destrutiva; rec
   const outcome = await r.executeTool(b, tools.get('bash'), { command: 'rm -rf /tmp/dsh-nao-existe' }, null, 'direct', null)
   assert.equal(outcome.isError, true)
   assert.match(outcome.content[0].text, /bloqueada para especialista/i)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('resultado de job volta ao turno pai sem criar turno novo', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Pai')
+  const parent = durable.createTurn({ botId: b.id, kind: 'direct', chatKey: chatKeyForBot(b.id), prompt: 'x' })
+  durable.updateTurn(parent.id, { status: 'running', startedAt: Date.now() })
+  const job = durable.createJob({ fromBotId: b.id, fromName: b.name, toBotId: b.id, toName: b.name, text: 'x', wait: false, parentTurnId: parent.id, autoContinue: true })
+  durable.updateJob(job.id, { status: 'completed', result: 'resultado do especialista', completedAt: Date.now() })
+  const r = runner(store, durable, echoCtx())
+  const before = durable.listTurns({ limit: 100 }).length
+  await r.maybeContinueJob(durable.getJob(job.id))
+  assert.equal(durable.listTurns({ limit: 100 }).length, before)
+  assert.match(durable.getTurn(parent.id).guidance.at(-1).text, /resultado do especialista/)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('contrato resolve path relativo ao projeto e aceita bytes divergentes se md5 bate', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Contrato Path')
+  const file = path.join(root, 'workspaces/shared/projetos/p1/entrega/a.txt')
+  await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, 'abc')
+  const md5 = createHash('md5').update('abc').digest('hex')
+  const r = runner(store, durable, echoCtx())
+  const result = await r.validateInterbotReply(`OK entrega/a.txt 3008 ${md5}`, { expectArtifact: true })
+  assert.equal(result.ok, true)
+  assert.equal(result.contract.path, file)
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('fila de job por especialista e stop cancela job/continuation enfileirado', async () => {
+  const { root, store, durable } = await setup()
+  const parent = await bot(store, 'Pai Fila')
+  const worker = await bot(store, 'Worker Fila')
+  const r = runner(store, durable, echoCtx())
+  const live = durable.createJob({ fromBotId: parent.id, fromName: parent.name, toBotId: worker.id, toName: worker.name, text: 'x', wait: false, parentTurnId: null, autoContinue: true })
+  durable.updateJob(live.id, { status: 'queued' })
+  const second = await r.sendInterbot(parent, worker, 'outro')
+  assert.ok(second.jobId)
+  assert.ok([live.id, second.jobId].every((id) => durable.getJob(id)))
+  r.stopTurn(worker.id)
+  assert.equal(durable.getJob(live.id).status, 'cancelled')
+  assert.equal(durable.getJob(live.id).continuationStatus, 'cancelled')
+  assert.equal(durable.getJob(second.jobId).status, 'cancelled')
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('gestor ocupado nunca perde mensagem: resposta vazia vira fallback', async () => {
+  const { root, store, durable } = await setup()
+  const b = await bot(store, 'Gestor Flow'); b.canManage = true; store.upsertBot(b)
+  let release
+  const started = new Promise((resolve) => { release = resolve })
+  const ctx = { llm: { async *stream(options) {
+    if (String(options.system ?? '').includes('CONVERSANDO')) { yield { type: 'finish', reason: { kind: 'stop' } }; return }
+    release(); await new Promise((resolve, reject) => options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+  } }, get() { return null } }
+  const r = runner(store, durable, ctx)
+  const running = r.runTurn(b, { prompt: 'longo', chatKey: chatKeyForBot(b.id) }).catch((error) => error)
+  await Promise.race([started, new Promise((resolve) => setTimeout(resolve, 1000))])
+  const answer = await r.converseWhileBusy(b, { text: 'e aí?', chatKey: chatKeyForBot(b.id) })
+  assert.ok(answer?.text?.trim(), 'mensagem do gestor precisa de resposta mesmo com modelo vazio')
+  r.stopTurn(b.id); await running
+  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+})
+
+test('send_bot_message resolve id, slug, nome exato e prefixo; inválido lista válidos', async () => {
+  const { root, store, durable } = await setup()
+  const vox = await bot(store, 'VOX — VOZ, NARRAÇÃO E SINCRONIZAÇÃO')
+  const atlas = await bot(store, 'ATLAS — PRODUTOR E ORQUESTRADOR')
+  const r = runner(store, durable, echoCtx())
+  assert.equal(r.botByName(vox.id)?.id, vox.id)
+  assert.equal(r.botByName('Vox — voz e narração')?.id, vox.id)
+  assert.equal(r.botByName('vox')?.id, vox.id)
+  assert.equal(r.botByName('VOX — VOZ, NARRAÇÃO E SINCRONIZAÇÃO')?.id, vox.id)
+  assert.equal(r.botByName('atlas')?.id, atlas.id)
+  assert.equal(r.botByName('inexistente-z'), null)
+  const tools = r.buildTools(atlas)
+  const invalid = await r.executeTool(atlas, tools.get('send_bot_message'), { to: 'inexistente-z', text: 'x' }, null, 'direct', null)
+  assert.equal(invalid.isError, true)
+  assert.match(invalid.content[0].text, /bot não encontrado.*Válidos/)
   await durable.close(); await fs.rm(root, { recursive: true, force: true })
 })

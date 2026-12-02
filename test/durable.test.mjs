@@ -466,7 +466,7 @@ test('aprovação pendente é restaurada e reutilizada sem duplicar pedido', asy
   await fs.rm(root, { recursive: true, force: true })
 })
 
-test('conclusão de job retoma automaticamente o bot que delegou', async () => {
+test('conclusão de job não abre turno novo; resultado fica no pai encerrado', async () => {
   const { root, store, durable } = await setup()
   const parent = await addBot(store, { name: 'Parent' })
   const worker = await addBot(store, { name: 'Worker' })
@@ -498,13 +498,13 @@ test('conclusão de job retoma automaticamente o bot que delegou', async () => {
   for (let i = 0; i < 100; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20))
     job = durable.getJob(sent.jobId)
-    if (job?.continuationStatus === 'completed' || job?.continuationStatus === 'failed') break
+    if (job?.continuationStatus === 'skipped') break
   }
-  assert.equal(job.continuationStatus, 'completed')
-  assert.ok(job.continuationTurnId)
+  assert.equal(job.continuationStatus, 'skipped')
+  assert.equal(job.continuationTurnId, null)
   const parentMessages = store.getMessages(chatKeyForBot(parent.id), 20)
-  assert.ok(parentMessages.some((message) => /continuado/.test(message.text)), 'mensagem de continuação deve aparecer no chat pai')
-  assert.ok(durable.listEvents({ jobId: sent.jobId, limit: 100 }).some((event) => event.type === 'job.continuation_completed'))
+  assert.ok(!parentMessages.some((message) => /continuado/.test(message.text)), 'não deve abrir turno novo')
+  assert.ok(durable.listEvents({ jobId: sent.jobId, limit: 100 }).some((event) => event.type === 'job.continuation_skipped'))
   await durable.close()
   await fs.rm(root, { recursive: true, force: true })
 })
