@@ -64,7 +64,22 @@ export class BotRunner {
     this.killSwitch = false
     this.disposed = false
     this.watchdog = setInterval(() => this.checkStuckTurns(), 10000)
+    this.startedTurns = 0
+    this.completedTurns = 0
+    this.failedTurns = 0
     this.watchdog.unref?.()
+  }
+
+  metricsSnapshot() {
+    const jobs = this.durable?.listJobs({ limit: 5000 }) ?? []
+    const byStatus = {}
+    for (const job of jobs) byStatus[job.status] = (byStatus[job.status] ?? 0) + 1
+    return {
+      at: now(),
+      turns: { started: this.startedTurns, completed: this.completedTurns, failed: this.failedTurns },
+      queues: Object.fromEntries([...this.queues].map(([botId, queue]) => [botId, queue.length])),
+      jobs: { total: jobs.length, byStatus }
+    }
   }
 
   checkStuckTurns() {
@@ -345,6 +360,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       botId: bot.id, prompt, status: 'queued', checkpoint: null
     }
     if (!existing) {
+      this.startedTurns += 1
       this.recordEvent('turn.queued', { turnId: run.id, jobId: run.jobId, data: { botId: bot.id, kind, parentTurnId: run.parentTurnId, groupId } })
       void this.durable?.flush()
     }
@@ -388,6 +404,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         this.activeRuns.set(botId, { ...item, run: durableRun })
         try {
           const result = await this.runTurnInternal(bot, options, durableRun)
+          this.completedTurns += 1
           resolve(result)
         } catch (error) {
           const current = this.durable?.getTurn(durableRun.id)
@@ -395,6 +412,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
             const message = error instanceof Error ? error.message : String(error)
             this.durable.updateTurn(durableRun.id, { status: 'failed', error: message, endedAt: now() })
           }
+          this.failedTurns += 1
           reject(error)
         } finally {
           this.activeRuns.delete(botId)
