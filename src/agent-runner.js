@@ -458,7 +458,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
 
   async dispatchInbox(botId) {
     const inbox = await this.ensureInbox()
-    const pending = inbox.pending(botId)
+    const pending = inbox.due(botId)
     if (!pending.length) return false
     if (this.controllers?.has(botId) || (this.queues?.get(botId)?.length ?? 0) > 0) return false
     const bot = this.store.getBot(botId)
@@ -468,7 +468,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       await this.runTurn(bot, { prompt, kind: 'inbox-wake', chatKey: chatKeyForBot(bot.id) })
       for (const entry of pending) await inbox.ack(entry.id)
       return true
-    } catch { return false }
+    } catch (error) {
+      for (const entry of pending) await inbox.fail(entry.id, { error: String(error?.message ?? error), delayMs: 1000 })
+      return false
+    }
   }
 
   async ensureInbox() { if (!this.inboxLoaded) { await this.inbox.load(); this.inboxLoaded = true } return this.inbox }

@@ -9,7 +9,7 @@ export class InboxStore {
     try {
       for (const line of (await fs.readFile(this.file, 'utf8')).split('\n')) {
         if (!line.trim()) continue
-        try { const item = JSON.parse(line); if (item.type === 'entry') this.entries.set(item.entry.id, item.entry); else if (item.type === 'ack') { const entry = this.entries.get(item.id); if (entry) Object.assign(entry, { status: 'delivered', deliveredAt: item.at }) } } catch {}
+        try { const item = JSON.parse(line); if (item.type === 'entry') this.entries.set(item.entry.id, item.entry); else if (item.type === 'ack') { const entry = this.entries.get(item.id); if (entry) Object.assign(entry, { status: 'delivered', deliveredAt: item.at }) } else if (item.type === 'retry') { const entry = this.entries.get(item.id); if (entry) Object.assign(entry, { status: 'pending', attempts: item.attempts, nextAttemptAt: item.nextAttemptAt, lastError: item.error }) } } catch {}
       }
     } catch {}
     return this
@@ -23,6 +23,12 @@ export class InboxStore {
     this.entries.set(entry.id, entry); await this.append({ type: 'entry', entry }); return { entry, duplicated: false }
   }
   pending(botId = null) { return [...this.entries.values()].filter((e) => e.status === 'pending' && (!botId || e.botId === botId)).sort((a,b) => a.createdAt - b.createdAt) }
+  due(botId = null, at = Date.now()) { return this.pending(botId).filter((e) => !e.nextAttemptAt || e.nextAttemptAt <= at) }
+  async fail(id, { error = 'falha de entrega', delayMs = 1000 } = {}) {
+    const entry = this.entries.get(id); if (!entry) return false
+    entry.attempts = (entry.attempts ?? 0) + 1; entry.nextAttemptAt = Date.now() + Math.max(0, delayMs); entry.lastError = String(error)
+    await this.append({ type: 'retry', id, attempts: entry.attempts, nextAttemptAt: entry.nextAttemptAt, error: entry.lastError }); return true
+  }
   async ackKey(dedupeKey) {
     const entry = [...this.entries.values()].find((item) => item.dedupeKey === dedupeKey && item.status === 'pending')
     return entry ? this.ack(entry.id) : false
