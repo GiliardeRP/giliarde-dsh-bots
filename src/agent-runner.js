@@ -5,6 +5,7 @@ import { now, redact, truncate } from './util.js'
 import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
 import { JobRegistry } from './job-registry.js'
+import { InboxStore } from './inbox.js'
 import { createComputerTools } from './tools.js'
 import { createBuiltinTools } from './builtin-tools.js'
 
@@ -57,6 +58,8 @@ export class BotRunner {
     this.jobSignals = new Map()
     this.jobRegistry = new JobRegistry(store.rootDir)
     this.jobRegistryLoaded = false
+    this.inbox = new InboxStore(store.rootDir)
+    this.inboxLoaded = false
     this.leases = new Map()
     this.artifacts = new Map()
     this.controllers = new Map()
@@ -452,6 +455,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       forceResume: force
     })
   }
+
+  async ensureInbox() { if (!this.inboxLoaded) { await this.inbox.load(); this.inboxLoaded = true } return this.inbox }
 
   async ensureJobRegistry() { if (!this.jobRegistryLoaded) { await this.jobRegistry.load(); this.jobRegistryLoaded = true } return this.jobRegistry }
 
@@ -1284,6 +1289,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
+        void this.ensureInbox().then((inbox) => inbox.enqueue({ botId: fromBot.id, kind: 'job.completed', payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })).catch(() => {})
         const record = this.store.addInterbot({
           jobId: job.id,
           fromBotId: toBot.id,
@@ -1310,6 +1316,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         completedAt: now()
       })
       this.recordEvent(cancelled ? 'job.cancelled' : 'job.failed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { error: truncate(message, 500) } })
+      void this.ensureInbox().then((inbox) => inbox.enqueue({ botId: fromBot.id, kind: cancelled ? 'job.cancelled' : 'job.failed', payload: { jobId: job.id, error: truncate(message, 500) }, dedupeKey: `${job.id}:${cancelled ? 'cancelled' : 'failed'}` })).catch(() => {})
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       throw error
     } finally {

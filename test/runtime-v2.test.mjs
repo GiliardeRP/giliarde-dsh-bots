@@ -75,3 +75,13 @@ test('T4 job sem texto conclui com artefato válido', async () => {
   assert.equal(h.durable.getJob(sent.jobId)?.artifact?.path, 'saida.md')
   await h.cleanup()
 })
+
+test('conclusão enfileira evento durável na inbox do solicitante', async () => {
+  const h = await makeHarness()
+  const parent = await h.addBot('P3'); const worker = await h.addBot('W3')
+  h.responses.push({ text: 'ok', toolCalls: [] })
+  const sent = await h.runner.sendInterbot(parent, worker, 'x', { wait: false, autoContinue: false })
+  for (let i = 0; i < 100; i += 1) { if ((await h.runner.ensureInbox()).pending(parent.id).length) break; await new Promise(r => setTimeout(r, 10)) }
+  assert.equal((await h.runner.ensureInbox()).pending(parent.id)[0].payload.jobId, sent.jobId)
+  await h.cleanup()
+})
