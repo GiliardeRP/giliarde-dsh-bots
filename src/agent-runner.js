@@ -52,8 +52,6 @@ export class BotRunner {
     this.cancelRequests = new Map()
     this.jobPromises = new Map()
     this.jobControllers = new Map()
-    this.jobQueues = new Map()
-    this.activeJob = new Map()
     this.chatChains = new Map()
     this.jobSignals = new Map()
     this.leases = new Map()
@@ -72,7 +70,7 @@ export class BotRunner {
   checkStuckTurns() {
     for (const [botId, controller] of this.controllers) {
       const bot = this.store.getBot(botId)
-      const limit = Math.max(10000, Math.min(3600000, Number(bot?.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS)) + 30000
+      const limit = Math.max(10000, Math.min(1800000, Number(bot?.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS)) + 30000
       const started = this.turnStartedAt.get(botId)
       if (!started || controller.signal.aborted) continue
       if (now() - started <= limit) continue
@@ -166,7 +164,7 @@ export class BotRunner {
   buildTools(bot, { disableInterbot = false } = {}) {
     const workspace = this.store.sharedWorkspace()
     const builtins = createBuiltinTools({ ctx: this.ctx, bot, workspace, runner: this, store: this.store, config: this.config })
-      .filter((tool) => !disableInterbot || !['send_bot_message', 'get_bot_job', 'create_bot', 'list_bots'].includes(tool.name))
+      .filter((tool) => !disableInterbot || !['send_bot_message', 'get_bot_job', 'wait_bot_job', 'create_bot', 'list_bots'].includes(tool.name))
     const computer = bot.computerUse ? createComputerTools({ ctx: this.ctx, bot, runner: this, desktop: this.desktop, store: this.store }) : []
     for (const tool of computer) tool.replaySafe = ['computer_screenshot', 'computer_windows'].includes(tool.name)
     const all = [...builtins, ...computer]
@@ -185,31 +183,6 @@ export class BotRunner {
       ? `\n\nGRUPO ATUAL: "${group.name}" (${group.topic || 'sem tema'}). Membros: ${group.memberBotIds.map((id) => this.store.getBot(id)?.name).filter(Boolean).join(', ')}.\nModo: ${group.mode === 'free' ? 'conversa livre' : 'só quando o humano falar'}.\nSe realmente não tiver nada a acrescentar, responda exatamente: PASS — mas não use PASS para evitar participar; reaja às mensagens dos outros bots.`
       : ''
     const cost = this.costFor(bot.id)
-    const teamBlock = bot.canManage
-      ? `MODO ATLAS — HUMANO DIRETO:
-- Fale com Giliarde em pt-BR normal, cordial e completo. Nada de caveman com ele.
-- Responda perguntas no meio da produção com o estado real, sem texto padronizado.
-- Especialistas falam com você, não com Giliarde. Você aprova desvios, estilos e retries.
-- Ações destrutivas: decida você; só leve ao Giliarde se for irreversível de verdade.
-- Entregue um vídeo pronto, com link, duração e "gostou? se quiser mudar, diga o trecho".`
-      : (bot.tokenEconomy !== false
-        ? `MODO EQUIPE — TERSE ENTRE BOTS:
-- Responda em pt-BR, curto e técnico. Sem saudação, hedge, despedida ou repetição.
-- Seu único contato é o Atlas. Nunca peça "vai", A/B, aprovação ou permissão ao Giliarde.
-- Em dúvida, pergunte ao Atlas com um dado específico.
-- Não peça confirmação para ler, rascunhar ou rodar local; só ação destrutiva vai ao Atlas.
-- Entregue uma vez, com contrato verificável; sem loop de ack.`
-        : `MODO EQUIPE — NATURAL:
-- Responda em pt-BR normal e natural, com clareza, sem caveman.
-- Seu único contato é o Atlas. Nunca peça "vai", A/B, aprovação ou permissão ao Giliarde.
-- Em dúvida, pergunte ao Atlas com um dado específico.
-- Entregue uma vez, com contrato verificável; sem loop de ack.`)
-    const economyBlock = bot.tokenEconomy !== false
-      ? `MODO ECONOMIA DE TOKENS (CAVEMAN):
-- Respostas curtas em pt-BR; fatos técnicos, paths, números e erros intactos.
-- Responda primeiro; sem saudação, hedge, recapitulação, despedida ou repetição.
-- Uma ideia por frase; não carregue contexto grande sem necessidade.`
-      : ''
     return `Você é ${bot.name}, um bot autônomo do DSH rodando em um servidor Ubuntu com desktop X11 real.${bot.description ? `\nDescrição: ${bot.description}` : ''}\n\nPERSONALIDADE E OBJETIVOS:\n${bot.personality || 'Seja útil, direto e claro.'}\n\nMODO DE TRABALHO (ao lado do humano):
 - Em pedido de trabalho, antes da primeira ferramenta, envie UM ack curto e natural com 'chat_reply'. Em papo trivial, responda direto.
 - Antes de cada etapa relevante, chame 'status_update' com 2 a 6 palavras no gerúndio, no idioma do humano. Não repita o mesmo texto e não invente atividade.
@@ -218,11 +191,11 @@ export class BotRunner {
 - Em ação irreversível (push, MR, envio, apagar, pagar, publicar), mostre o preview e espere OK antes.
 - Ao terminar, limpe o status com 'status_update' vazio e entregue o resultado no chat.
 
-${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
+MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, terse. Fatos técnicos intactos; só o fluff morre.\n-Responda primeiro. Sem saudação, hedge, recapitulação, despedida ou repetição de contexto.\n-Palavra curta. Uma ideia por frase. Código, paths, comandos, números e erros verbatim.\n-Não carregue arquivos, páginas ou históricos grandes sem necessidade.\n-Se faltar informação, peça o dado específico: no grupo, mencione @Nome do outro bot e diga exatamente o que precisa; no 1:1, peça ao humano.\n-No grupo, quando outro bot pedir dados a você, responda só o dado pedido.\n-Segurança ou ação irreversível: prosa clara antes de agir.\n\nAMBIENTE:\n- Diretório de trabalho compartilhado: ${this.store.sharedWorkspace()}\n- Você tem ferramentas reais: bash, arquivos, busca/fetch web${bot.computerUse ? ' e controle de mouse/teclado/tela do desktop X11' : ''}.\n- Use ferramentas quando precisar. Não invente resultados de ações que não executou.
 - Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.
 - Eficiência de arquivos: estrutura repetitiva -> run_script com gerador/template; mudança pequena -> edit ancorado; conteúdo novo e único em lote -> write_many; write inteiro só para arquivo novo/grande. Valide sintaxe no mesmo turno. Não escreva um arquivo por turno por padrão.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
-- No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem autorização do Atlas/gestor; o sistema pode pedir confirmação automaticamente.
-- Não crie arquivos, sites, protótipos ou código sem pedido explícito do Atlas/humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
+- No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
+- Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
   }
 
   async callModel({ bot, system, messages, tools, signal }) {
@@ -259,23 +232,6 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     return { text: text.trim(), toolCalls, usage, finish }
   }
 
-  isReadOnlyToolCall(tool, args = {}) {
-    if (tool?.replaySafe === true) return true
-    if (!['bash', 'computer_screenshot', 'computer_windows'].includes(tool?.name)) return false
-    if (tool.name !== 'bash') return true
-    const command = String(args.command ?? args.cmd ?? '').trim()
-    if (!command) return false
-    if (/[<>]|\$\(|`|\b(?:-delete|-exec|-execdir|-ok)\b/iu.test(command)) return false
-    const allowed = new Set(['ls', 'cat', 'find', 'wc', 'head', 'tail', 'grep', 'rg', 'pwd', 'stat', 'file', 'md5sum', 'sha1sum', 'sha256sum', 'sed', 'awk', 'cut', 'sort', 'uniq', 'basename', 'dirname'])
-    for (const segment of command.split(/&&|\|\||;|\|/u)) {
-      const words = segment.trim().split(/\s+/u).filter(Boolean)
-      if (words.length === 0) continue
-      if (!allowed.has(words[0])) return false
-      if (words[0] === 'sed' && !/^(?:-n|-e\s+-n|\d)/u.test(words[1] ?? '')) return false
-    }
-    return true
-  }
-
   permissionDenied(bot, toolName, args) {
     // A configuração e o journal de TODOS os bots ficam no DSH, não no
     // workspace. Nenhuma ferramenta de agente pode editá-los ou lê-los,
@@ -286,17 +242,9 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     if (dshBots && stateFile) {
       return 'Acesso bloqueado: configuração/journal do DSH (state.json/runtime.json) não é acessível por ferramentas de bot. Use a interface humana.'
     }
-    const app = String(args?.app ?? '')
-    const command = String(args?.command ?? args?.cmd ?? '')
-    if (toolName === 'computer_open_app' && /(?:^|\b)(?:eog|feh|display|gwenview|shotwell|xdg-open)\b/iu.test(app)) {
-      return 'Visualizador gráfico proibido. O preview deve ser entregue como arquivo no disco.'
-    }
-    if (toolName === 'bash' && /\b(?:eog|feh|gwenview|shotwell)\b/iu.test(command)) {
-      return 'Visualizador gráfico proibido. O preview deve ser entregue como arquivo no disco.'
-    }
     const level = bot.permissionLevel ?? 'write'
     if (level === 'read') {
-      const blocked = new Set(['bash', 'write', 'write_many', 'run_script', 'tts_single', 'transcribe_words', 'hf_project', 'hf_render', 'edit', 'create_bot', 'send_bot_message', 'computer_mouse', 'computer_type', 'computer_key', 'computer_open_app', 'computer_scroll'])
+      const blocked = new Set(['bash', 'write', 'write_many', 'run_script', 'edit', 'create_bot', 'send_bot_message', 'computer_mouse', 'computer_type', 'computer_key', 'computer_open_app', 'computer_scroll'])
       if (blocked.has(toolName)) return `Permissão somente leitura: ${toolName} bloqueado. Eleve o nível no botão de permissões ao lado do @.`
     }
     if (level === 'write' && toolName === 'bash') {
@@ -346,9 +294,6 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     const blocked = this.permissionDenied(bot, tool.name, args)
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
-    if (risk && bot.permissionLevel === 'root' && !bot.canManage && ['rm_force', 'outbound_message', 'package_install', 'system_config'].includes(risk)) {
-      return { content: [{ type: 'text', text: `Ação sensível (${risk}) bloqueada para especialista. O Atlas deve decidir e executar; não peça aprovação ao Giliarde.` }], isError: true }
-    }
     if (risk && bot.permissionLevel !== 'root') {
       if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Esperando você aprovar', detail: `${tool.name}: ${risk}`, tool: tool.name })
       const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId, replaySafe: tool.replaySafe === true })
@@ -640,41 +585,16 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     }
   }
 
-  cancelJobsForScope({ turnId = null, botId = null, reason = 'cancelado' } = {}) {
-    for (const job of this.durable?.listJobs({ limit: 2000 }) ?? []) {
-      const matches = !turnId && !botId
-        ? true
-        : turnId
-          ? (job.parentTurnId === turnId || job.turnId === turnId || job.continuationTurnId === turnId)
-          : Boolean(botId && (job.fromBotId === botId || job.toBotId === botId))
-      if (!matches) continue
-      if (['queued', 'running'].includes(job.status)) {
-        this.removeJobFromQueue(job.id, reason, false)
-        this.durable.updateJob(job.id, { status: 'cancelled', error: reason, completedAt: now() })
-        if (job.turnId) this.durable.updateTurn(job.turnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
-      }
-      if (job.continuationTurnId) this.durable.updateTurn(job.continuationTurnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
-      if (!['completed', 'failed', 'cancelled'].includes(job.continuationStatus)) {
-        this.durable.updateJob(job.id, { continuationStatus: 'cancelled', continuationError: reason })
-      }
-      this.recordEvent('job.cancelled', { jobId: job.id, turnId: job.parentTurnId, data: { reason, scope: turnId ? 'turn' : 'bot' } })
-      this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
-    }
-  }
-
   cancelJob(jobId, reason = 'cancelado') {
     const job = this.durable?.getJob(jobId)
     if (!job) return false
-    if (['completed', 'failed', 'cancelled'].includes(job.status)) {
-      if (job.continuationTurnId) this.durable.updateTurn(job.continuationTurnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
-      if (!['completed', 'failed', 'cancelled', 'skipped'].includes(job.continuationStatus)) {
-        this.durable.updateJob(jobId, { continuationStatus: 'cancelled', continuationError: reason })
-      }
-      return false
-    }
+    if (['completed', 'failed', 'cancelled'].includes(job.status)) return false
     if (job.turnId) this.durable.updateTurn(job.turnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
     this.durable.updateJob(jobId, { status: 'cancelled', error: reason, completedAt: now() })
-    this.removeJobFromQueue(jobId, reason)
+    const controller = this.jobControllers.get(jobId)
+    try { controller?.abort(new Error(reason)) } catch {}
+    this.jobControllers.delete(jobId)
+    this.jobPromises.delete(jobId)
     this.recordEvent('job.cancelled', { jobId, turnId: job.turnId ?? job.parentTurnId, data: { reason } })
     this.emit({ type: 'interbot.job', job: this.getJob(jobId) })
     return true
@@ -689,7 +609,7 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     const turn = run ?? this.durable?.getTurn(run?.id)
     if (!turn) throw new Error('execução sem journal')
     const checkpoint = turn.checkpoint ?? null
-    const timeoutMs = Math.max(10000, Math.min(3600000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
+    const timeoutMs = Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
     const deadlineAt = Number(turn.deadlineAt) || (now() + timeoutMs)
     const controller = new AbortController()
     this.controllers.set(bot.id, controller)
@@ -732,7 +652,6 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     // aplica quando o bot tem um máximo positivo.
     const softCap = configuredSteps === 0 ? Infinity : Math.max(1, Number(this.config.turnSoftCap) || 12)
     let softCapped = false
-    let effectThisStep = false
     let messages = []
     const saveCheckpoint = (phase = 'between_steps', pendingTool = null, extra = {}) => {
       this.durable?.checkpointTurn(turn.id, {
@@ -803,6 +722,7 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
             content: [{ type: 'text', text: `NOVA ORIENTAÇÃO DO HUMANO DURANTE A EXECUÇÃO (incorpore sem reiniciar o trabalho):\n${guidance.map((item) => `- ${item.text}`).join('\n')}` }]
           })
           this.activity(turn, { phase: 'thinking', label: 'Incorporando nova orientação', detail: guidance.map((item) => item.text).join(' ').slice(0, 180), tool: null })
+          saveCheckpoint('between_steps')
         }
         if (this.killSwitch) throw new Error('kill switch ativo')
         if (bot.paused) throw new Error('bot pausado')
@@ -857,6 +777,7 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
             this.recordEvent('tool.result', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, isError: Boolean(outcome.isError), parallel: true } })
             if (outcome.isError) this.learnFromError(bot, { error: contentText(outcome.content), tool: call.name, args, stage: 'tool', turnId: turn.id })
           }
+          saveCheckpoint('between_steps')
           continue
         }
         for (const call of result.toolCalls) {
@@ -920,11 +841,9 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
             continue
           }
           const toolStart = now()
-          const readOnly = this.isReadOnlyToolCall(tool, args)
-          if (!readOnly) effectThisStep = true
           toolInFlight = true
           toolLedger[call.id] = { status: 'in_flight', name: call.name, replaySafe: tool.replaySafe === true, args, startedAt: now() }
-          if (!readOnly) saveCheckpoint('tool_in_flight', { id: call.id, name: call.name, args, replaySafe: tool.replaySafe === true }, { previousMessages: messagesBeforeCall })
+          saveCheckpoint('tool_in_flight', { id: call.id, name: call.name, args, replaySafe: tool.replaySafe === true }, { previousMessages: messagesBeforeCall })
           if (!tool.uiSilent) this.activity(turn, { phase: 'tool', label: this.toolActivityLabel(call.name), detail: redact(truncate(JSON.stringify(args), 180)), tool: call.name })
           this.recordEvent('tool.intent', { turnId: turn.id, jobId: turn.jobId, data: { toolCallId: call.id, name: call.name, replaySafe: tool.replaySafe === true } })
           const outcome = await this.executeTool(bot, tool, args, controller.signal, kind, groupId, turn.id, call.id, chatKey)
@@ -951,8 +870,7 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
             content: outcome.content
           })
         }
-        if (!controller.signal.aborted && effectThisStep) saveCheckpoint('between_steps')
-        effectThisStep = false
+        if (!controller.signal.aborted) saveCheckpoint('between_steps')
         this.setStatus(bot.id, 'thinking', { task: 'processando resultado' })
         if (steps >= maxSteps || steps >= softCap) {
           softCapped = steps >= softCap && steps < maxSteps
@@ -1003,6 +921,7 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
           steps: traceSteps
         }
       }
+      saveCheckpoint('between_steps')
       completed.turnId = turn.id
       this.durable?.updateTurn(turn.id, {
         status: 'completed',
@@ -1033,9 +952,10 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
       const interrupted = unload
       bot.lastActivityAt = now()
       this.store.upsertBot(bot)
-      if (toolInFlight || turn.checkpoint?.phase === 'tool_in_flight') {
-        try { saveCheckpoint('tool_in_flight', turn.checkpoint?.pendingTool ?? null) } catch {}
-      }
+      try {
+        const phase = toolInFlight || turn.checkpoint?.phase === 'tool_in_flight' ? 'tool_in_flight' : 'between_steps'
+        saveCheckpoint(phase, turn.checkpoint?.pendingTool ?? null)
+      } catch {}
       this.durable?.updateTurn(turn.id, {
         status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
         error: message,
@@ -1092,35 +1012,14 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     }
   }
 
-  botSlug(name) {
-    return String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')
-  }
-
   botByName(value) {
-    const raw = String(value ?? '').trim()
-    if (!raw) return null
-    const norm = (text) => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase().trim()
-    const needle = norm(raw)
+    const needle = String(value ?? '').trim().toLowerCase()
+    if (!needle) return null
     const bots = this.store.listBots()
-    const byId = bots.find((item) => item.id === raw)
-    if (byId) return byId
-    const bySlug = bots.find((item) => this.botSlug(item.name) === this.botSlug(raw))
-    if (bySlug) return bySlug
-    const exact = bots.filter((item) => norm(item.name) === needle)
-    if (exact.length === 1) return exact[0]
-    const tokens = needle.split(/[^a-z0-9]+/u).filter(Boolean)
-    const tokenMatches = bots.filter((item) => {
-      const haystack = `${norm(item.name)} ${this.botSlug(item.name)}`
-      return tokens.length > 0 && tokens.every((token) => haystack.includes(token))
-    })
-    if (tokenMatches.length === 1) return tokenMatches[0]
-    const partial = bots.filter((item) => {
-      const name = norm(item.name)
-      const slug = this.botSlug(item.name)
-      const first = name.split(/\s+—\s+|\s+-\s+/u)[0]
-      return name.includes(needle) || slug.includes(this.botSlug(raw)) || first === needle || first.startsWith(needle)
-    })
-    return partial.length === 1 ? partial[0] : null
+    return bots.find((item) => item.id === value)
+      ?? bots.find((item) => item.name.toLowerCase() === needle)
+      ?? bots.find((item) => item.name.toLowerCase().includes(needle))
+      ?? null
   }
 
   createManagedBot(manager, input) {
@@ -1130,7 +1029,7 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     const bot = defaultBot({
       name,
       description: String(input?.description ?? 'Criado por ' + manager.name).slice(0, 600),
-      personality: String(input?.personality ?? 'Você é um bot autônomo, direto e útil. Fale em português do Brasil.').slice(0, 24000),
+      personality: String(input?.personality ?? 'Você é um bot autônomo, direto e útil. Fale em português do Brasil.').slice(0, 6000),
       computerUse: input?.computerUse === true,
       createdBy: manager.id
     })
@@ -1195,36 +1094,20 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
       .join('\n')
     // Prompt compacto de propósito: a lane conversacional não carrega todas as
     // ferramentas/memórias do turno principal e não pode falhar por contexto.
-    const system = `Você é ${bot.name}, um bot do DSH. Responda em português do Brasil, direto, em 1 a 3 frases.\n\n${bot.personality ? `PERSONALIDADE (resumo): ${String(bot.personality).slice(0, 1200)}\n\n` : ''}VOCÊ ESTÁ CONVERSANDO ENQUANTO UMA TAREFA RODA EM SEGUNDO PLANO.\n${snapshot}\n\nResponda ao humano agora. Não reinicie a tarefa, não invente progresso. Se for orientação, confirme que ela foi anotada. Se for pergunta, responda com o estado real acima. Se o humano pedir OUTRO trabalho e você achar necessário, use send_bot_message para enfileirar um novo job; não espere o resultado.`
+    const system = `Você é ${bot.name}, um bot do DSH. Responda em português do Brasil, direto, em 1 a 3 frases.\n\n${bot.personality ? `PERSONALIDADE (resumo): ${String(bot.personality).slice(0, 1200)}\n\n` : ''}VOCÊ ESTÁ CONVERSANDO ENQUANTO UMA TAREFA RODA EM SEGUNDO PLANO.\n${snapshot}\n\nResponda ao humano agora. Não chame ferramentas, não reinicie a tarefa, não invente progresso. Se for orientação, confirme que ela foi anotada. Se for pergunta, responda com o estado real acima.`
     try {
       this.emit({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: true })
-      const allTools = this.buildTools(bot)
-      const laneNames = ['send_bot_message', 'get_bot_job']
-      const laneTools = laneNames.map((name) => allTools.get(name)).filter(Boolean)
-      let laneMessages = [{ role: 'user', content: [{ type: 'text', text: `HISTÓRICO RECENTE:\n${history}\n\nÚLTIMA MENSAGEM DO HUMANO:\n${command}` }] }]
-      let result = await this.callModel({ bot, system, messages: laneMessages, tools: laneTools, signal: null })
+      const result = await this.callModel({
+        bot,
+        system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: `HISTÓRICO RECENTE:\n${history}\n\nÚLTIMA MENSAGEM DO HUMANO:\n${command}` }] }],
+        tools: [],
+        signal: null
+      })
       this.addUsage(bot, result.usage)
-      for (let round = 0; round < 2 && result.toolCalls?.length; round += 1) {
-        const assistantContent = []
-        if (result.text) assistantContent.push({ type: 'text', text: result.text })
-        for (const call of result.toolCalls) assistantContent.push({ type: 'tool-call', id: call.id, name: call.name, arguments: call.arguments })
-        laneMessages.push({ role: 'assistant', content: assistantContent })
-        for (const call of result.toolCalls) {
-          const tool = laneTools.find((item) => item.name === call.name)
-          let args = {}
-          try { args = call.arguments ? JSON.parse(call.arguments) : {} } catch {}
-          let outcome
-          if (!tool) outcome = { isError: true, content: [{ type: 'text', text: `Ferramenta não disponível na conversa: ${call.name}` }] }
-          else outcome = await this.executeTool(bot, tool, args, null, 'direct', groupId, execution.executionId, call.id, chatKey)
-          laneMessages.push({ role: 'tool', source: { kind: 'tool', callId: call.id }, toolCallId: call.id, isError: outcome.isError || undefined, content: outcome.content })
-        }
-        result = await this.callModel({ bot, system, messages: laneMessages, tools: laneTools, signal: null })
-        this.addUsage(bot, result.usage)
-      }
       this.checkBudget(bot)
-      const out = String(result.text ?? '').trim() || (isStatus
-        ? `Tô nisso ainda. Agora: ${execution.label.toLowerCase()}.`
-        : `Anotei sua mensagem; ela entra no próximo passo do trabalho.`)
+      const out = String(result.text ?? '').trim()
+      if (!out) return null
       const message = this.store.addMessage(defaultMessage({
         chatKey,
         botId: bot.id,
@@ -1255,25 +1138,23 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     }
   }
 
-  async sendInterbot(fromBot, toBot, text, { signal = null, parentTurnId = null, autoContinue = null, expectArtifact = false } = {}) {
+  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
-    if (this.isAckOnly(text)) return { ack: true, jobId: null, status: 'ack' }
-    const maxInterbotDepth = Math.max(1, Number(this.config.interbotDepth) || 8)
     const depth = this.interbotDepth.get(fromBot.id) ?? 0
-    if (depth >= maxInterbotDepth) throw new Error(`limite de encadeamento entre bots atingido (${maxInterbotDepth})`)
+    if (depth >= 3) throw new Error('limite de encadeamento entre bots atingido')
     const parentTurn = parentTurnId ? this.durable?.getTurn(parentTurnId) : null
     const chainDepth = Number(parentTurn?.meta?.jobDepth ?? 0) + 1
-    if (chainDepth > maxInterbotDepth) throw new Error(`limite de encadeamento automático de jobs atingido (${maxInterbotDepth})`)
+    if (chainDepth > 3) throw new Error('limite de encadeamento automático de jobs atingido')
     const job = this.durable?.createJob({
       fromBotId: fromBot.id,
       fromName: fromBot.name,
       toBotId: toBot.id,
       toName: toBot.name,
       text,
+      wait,
       parentTurnId,
-      autoContinue: autoContinue ?? true,
-      expectArtifact: expectArtifact === true,
+      autoContinue: autoContinue ?? !wait,
       depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     const message = this.store.addInterbot({
@@ -1283,145 +1164,37 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
       toBotId: toBot.id,
       toName: toBot.name,
       text: String(text ?? '').slice(0, 8000),
+      wait: Boolean(wait),
       parentTurnId
     })
     if (parentTurnId) this.activity(this.durable?.getTurn(parentTurnId), { phase: 'waiting_job', label: `Aguardando ${toBot.name}`, detail: `job ${job.id}`, tool: 'send_bot_message' })
-    this.recordEvent('job.queued', { jobId: job.id, turnId: parentTurnId, data: { fromBotId: fromBot.id, toBotId: toBot.id } })
+    this.recordEvent('job.queued', { jobId: job.id, turnId: parentTurnId, data: { fromBotId: fromBot.id, toBotId: toBot.id, wait: Boolean(wait) } })
     this.emit({ type: 'interbot.message', message })
     const controller = new AbortController()
     this.jobControllers.set(job.id, controller)
-    const abort = () => { try { controller.abort(signal?.reason ?? new Error('cancelado pelo pai')) } catch {} }
+    const abort = () => { try { controller.abort(signal.reason ?? new Error('cancelado pelo pai')) } catch {} }
     if (signal) {
       if (signal.aborted) abort()
       else signal.addEventListener('abort', abort, { once: true })
     }
-    this.enqueueInterbotJob({ job, fromBot, toBot, text, controller })
-    return { jobId: job.id, status: 'queued' }
-  }
-
-  queueLengthFor(botId) {
-    return (this.jobQueues.get(botId) ?? []).length
-  }
-
-  enqueueInterbotJob(item) {
-    const queue = this.jobQueues.get(item.toBot.id) ?? []
-    queue.push(item)
-    this.jobQueues.set(item.toBot.id, queue)
-    this.durable?.updateJob(item.job.id, { status: 'queued', queuePosition: queue.length + (this.activeJob.has(item.toBot.id) ? 1 : 0) })
-    this.recordEvent('job.queued', { jobId: item.job.id, turnId: item.job.parentTurnId, data: { toBotId: item.toBot.id, queuePosition: queue.length } })
-    this.emit({ type: 'interbot.job', job: this.getJob(item.job.id) })
-    if (!this.activeJob.has(item.toBot.id)) this.startNextInterbotJob(item.toBot.id)
-  }
-
-  startNextInterbotJob(botId) {
-    if (this.activeJob.has(botId) || this.disposed || this.killSwitch) return
-    const queue = this.jobQueues.get(botId) ?? []
-    const item = queue.shift()
-    this.jobQueues.set(botId, queue)
-    if (!item) return
-    this.activeJob.set(botId, item.job.id)
-    this.durable?.updateJob(item.job.id, { status: 'running', startedAt: now(), queuePosition: 0 })
-    const promise = this.runInterbotJob(item.job, item.fromBot, item.toBot, item.text, item.controller.signal)
-      .then(() => this.getJob(item.job.id))
-      .catch(() => this.getJob(item.job.id))
+    const promise = this.runInterbotJob(job, fromBot, toBot, text, controller.signal)
+      .then(() => this.getJob(job.id))
       .finally(() => {
-        this.activeJob.delete(botId)
-        this.jobPromises.delete(item.job.id)
-        if (this.jobQueues.get(botId)?.length && !this.killSwitch && !this.disposed) queueMicrotask(() => this.startNextInterbotJob(botId))
+        // O listener precisa sair para não manter o turno pai vivo.
+        signal?.removeEventListener?.('abort', abort)
       })
-    this.jobPromises.set(item.job.id, promise)
-    void promise
-  }
-
-  removeJobFromQueue(jobId, reason = 'cancelado', dispatch = true) {
-    for (const [botId, queue] of this.jobQueues) {
-      const kept = queue.filter((item) => item.job.id !== jobId)
-      this.jobQueues.set(botId, kept)
+    void promise.catch(() => {})
+    void promise.finally(() => {
+      const finished = this.getJob(job.id)
+      if (finished && ['completed', 'failed', 'cancelled', 'interrupted'].includes(finished.status)) this.jobPromises.delete(job.id)
+    }).catch(() => {})
+    this.jobPromises.set(job.id, promise)
+    if (wait) {
+      const result = await this.waitJob(job.id, { timeoutMs: Number(this.config.interbotTimeoutMs) || 600000, signal })
+      if (result.status !== 'completed') throw new Error(result.error || `job ${job.id} terminou como ${result.status}`)
+      return result.result ?? ''
     }
-    const controller = this.jobControllers.get(jobId)
-    try { controller?.abort(new Error(reason)) } catch {}
-    this.jobControllers.delete(jobId)
-    this.jobPromises.delete(jobId)
-    const job = this.durable?.getJob(jobId)
-    if (job && ['queued', 'running'].includes(job.status)) {
-      this.durable.updateJob(jobId, { status: 'cancelled', error: reason, completedAt: now() })
-    }
-    let removedActive = false
-    for (const [botId, activeId] of this.activeJob) {
-      if (activeId === jobId) { this.activeJob.delete(botId); removedActive = true }
-    }
-    if (removedActive && dispatch) {
-      for (const [botId, queue] of this.jobQueues) {
-        if (queue.length && !this.activeJob.has(botId) && !this.killSwitch && !this.disposed) queueMicrotask(() => this.startNextInterbotJob(botId))
-      }
-    }
-  }
-
-  async validateInterbotReply(reply, { expectArtifact = false } = {}) {
-    const value = String(reply ?? '').trim()
-    if (!value) return { ok: false, error: 'job sem resultado (result vazio)' }
-    if (/^\s*(?:PARCIAL|BLOQUEIO|SEM_ESCRITA)\b/imu.test(value) || /\bPARCIAL\b/iu.test(value)) {
-      return { ok: false, error: 'job entregou PARCIAL/BLOQUEIO; Atlas deve redespachar', partial: true }
-    }
-    const contract = /(?:^|\n)\s*OK\s+(\S+)\s+(\d+)\s+([a-f0-9]{16,})\s*$/imu.exec(value)
-    if (contract) {
-      const expected = contract[3].toLowerCase()
-      const rawPath = contract[1].replace(/^['"]|['"]$/gu, '')
-      const shared = this.store.sharedWorkspace()
-      const direct = path.isAbsolute(rawPath) ? rawPath : path.resolve(shared, rawPath)
-      const candidates = []
-      const seen = new Set()
-      const addCandidate = (file) => {
-        if (!file || seen.has(file)) return
-        seen.add(file)
-        candidates.push(file)
-      }
-      addCandidate(direct)
-      // A linha OK pode ser relativa ao projeto, ao shared ou a uma subpasta.
-      // Procura o mesmo caminho/sufixo no workspace e valida pelo md5; o md5 é
-      // a autoridade, então um contador de bytes errado não gera falso negativo.
-      const suffix = rawPath.replace(/^\.?\//u, '')
-      const base = path.basename(rawPath)
-      const walk = async (dir, depth = 0) => {
-        if (depth > 6) return
-        let entries
-        try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch { return }
-        for (const entry of entries) {
-          if (seen.size > 20000) return
-          if (['.git', 'node_modules', '__pycache__', '.cache'].includes(entry.name)) continue
-          const full = path.join(dir, entry.name)
-          if (entry.isDirectory()) await walk(full, depth + 1)
-          else if (entry.isFile()) {
-            const rel = path.relative(shared, full).replaceAll(path.sep, '/')
-            if (entry.name === base && (rel === suffix || rel.endsWith(`/${suffix}`))) addCandidate(full)
-          }
-        }
-      }
-      await walk(shared)
-      let sizeOnly = null
-      for (const file of candidates) {
-        try {
-          const data = await fs.readFile(file)
-          const md5 = createHash('md5').update(data).digest('hex')
-          if (md5 !== expected) {
-            if (data.length === Number(contract[2])) sizeOnly = { file, bytes: data.length, md5 }
-            continue
-          }
-          return { ok: true, contract: { path: file, bytes: data.length, md5 } }
-        } catch {}
-      }
-      if (sizeOnly) return { ok: false, error: 'contrato OK: md5 diverge (tamanho confere)' }
-      return { ok: false, error: `contrato OK inválido: arquivo não encontrado ou md5 não confere (${rawPath})` }
-    }
-    if (expectArtifact) return { ok: false, error: 'job sem linha de contrato OK path bytes md5' }
-    return { ok: true }
-  }
-
-  isTerminalDelivery(text) {
-    const value = String(text ?? '').trim()
-    return /STATUS\s*DONE/iu.test(value)
-      || /^\s*PRONTO\b/imu.test(value)
-      || /(?:^|\n)\s*OK\s+\S+\s+\d+\s+[a-f0-9]{16,}\s*$/imu.test(value)
+    return { jobId: job.id, status: 'queued' }
   }
 
   async runInterbotJob(job, fromBot, toBot, text, signal) {
@@ -1440,23 +1213,24 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
         signal
       })
       const reply = String(result.text ?? '').trim()
-      const validation = await this.validateInterbotReply(reply, { expectArtifact: job.expectArtifact === true })
-      if (!validation.ok) {
-        const error = validation.error || 'job inválido'
-        this.durable?.updateJob(job.id, { status: validation.partial ? 'failed' : 'failed', result: reply, error, completedAt: now() })
-        this.recordEvent('job.failed', { jobId: job.id, turnId: result.turnId ?? job.parentTurnId, data: { error: truncate(error, 500), partial: validation.partial === true } })
-        if (reply) {
-          const record = this.store.addInterbot({ jobId: job.id, fromBotId: toBot.id, fromName: toBot.name, toBotId: fromBot.id, toName: fromBot.name, text: reply, reply: true, parentTurnId: result.turnId ?? null })
-          this.emit({ type: 'interbot.message', message: record })
-        }
-        this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
-        if (job.parentTurnId) this.activity(this.durable?.getTurn(job.parentTurnId), { phase: 'thinking', label: `Falha de ${job.toName}`, detail: error, tool: null })
-        return reply
+      if (reply) {
+        this.durable?.updateJob(job.id, { status: 'completed', result: reply, completedAt: now() })
+        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
+        const record = this.store.addInterbot({
+          jobId: job.id,
+          fromBotId: toBot.id,
+          fromName: toBot.name,
+          toBotId: fromBot.id,
+          toName: fromBot.name,
+          text: reply,
+          reply: true,
+          parentTurnId: result.turnId ?? null
+        })
+        this.emit({ type: 'interbot.message', message: record })
+      } else {
+        this.durable?.updateJob(job.id, { status: 'completed', result: '', completedAt: now() })
+        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: 0 } })
       }
-      this.durable?.updateJob(job.id, { status: 'completed', result: reply, error: null, completedAt: now(), artifact: validation.contract ?? null })
-      this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length, contract: validation.contract ?? null } })
-      const record = this.store.addInterbot({ jobId: job.id, fromBotId: toBot.id, fromName: toBot.name, toBotId: fromBot.id, toName: fromBot.name, text: reply, reply: true, parentTurnId: result.turnId ?? null })
-      this.emit({ type: 'interbot.message', message: record })
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       if (job.parentTurnId) this.activity(this.durable?.getTurn(job.parentTurnId), { phase: 'thinking', label: `Resultado de ${job.toName} recebido`, detail: null, tool: null })
       void this.maybeContinueJob(this.getJob(job.id))
@@ -1521,13 +1295,11 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
     }
   }
 
-  isAckOnly(text) {
-    return /^(?:ok(?:ay)?|entendido|entendi|certo|beleza|blz|recebido|combinado|de acordo|sim|visto|ciente)\b[.!]?$/iu.test(String(text ?? '').trim())
-  }
-
   async maybeContinueJob(job) {
     if (!job || !job.autoContinue || job.wait) return false
-    if (['completed', 'failed', 'skipped', 'delivered', 'cancelled'].includes(job.continuationStatus)) return false
+    if (['completed', 'failed', 'skipped'].includes(job.continuationStatus)) return false
+    if (job.continuationStatus === 'scheduled' && job.continuationTurnId) return false
+    if (job.continuationStatus === 'scheduled' && job.continuationScheduledAt && now() - Number(job.continuationScheduledAt) < 2000) return false
     if (!job.parentTurnId) {
       this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationTurnId: null })
       this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'sem turno pai' } })
@@ -1539,16 +1311,9 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
       this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'turno pai ausente' } })
       return false
     }
-    const resultText = String(job.result ?? '').trim()
-    if (this.isTerminalDelivery(resultText)) {
-      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'entrega final/artefato aceito; sem continuação' })
-      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'entrega final' } })
-      return false
-    }
-    // Ack não é produção, nem fila, nem novo turno.
-    if (this.isAckOnly(resultText)) {
-      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'ack; sem continuação' })
-      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'ack' } })
+    if (parentTurn.groupId) {
+      this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationError: 'continuação automática de grupo exige orquestrador' })
+      this.recordEvent('job.continuation_skipped', { jobId: job.id, data: { reason: 'grupo' } })
       return false
     }
     const parentBot = this.store.getBot(parentTurn.botId)
@@ -1557,27 +1322,68 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
       return false
     }
     const chatKey = parentTurn.chatKey || chatKeyForBot(parentBot.id)
-    if (['running', 'queued'].includes(parentTurn.status)) {
-      // O resultado volta como orientação para o MESMO turno pai. Não cria
-      // turno novo do Atlas nem reabre a fila.
-      this.durable?.addGuidance(parentTurn.id, `[RESULTADO DO JOB ${job.id} de ${job.toName}] ${resultText || '(sem resposta)'}`)
-      this.durable?.updateJob(job.id, { continuationStatus: 'delivered', continuationTurnId: null, continuationError: null, continuationDeliveredAt: now() })
-      this.recordEvent('job.result_delivered', { jobId: job.id, turnId: parentTurn.id, data: { mode: 'parent-turn-guidance' } })
-      this.activity(parentTurn, { phase: 'thinking', label: `Resultado de ${job.toName}`, detail: null, tool: null })
-      return true
-    }
-    // Pai já encerrado: não abre outro turno. O resultado fica no job e numa
-    // mensagem de sistema para consulta; a produção não é reiniciada.
-    this.durable?.updateJob(job.id, { continuationStatus: 'skipped', continuationTurnId: null, continuationError: 'turno pai já encerrado; resultado disponível no job' })
-    this.recordEvent('job.continuation_skipped', { jobId: job.id, turnId: parentTurn.id, data: { reason: 'turno pai encerrado' } })
-    this.store.addMessage(defaultMessage({
+    const resultText = String(job.result ?? '').trim()
+    const history = this.store.getMessages(chatKey, 18)
+      .map((message) => `${message.author.type === 'human' ? 'Humano' : message.author.name}: ${message.text}`)
+      .join('\n')
+    const prompt = `CONTINUAÇÃO AUTOMÁTICA DO JOB ${job.id}.\nO bot ${job.toName} concluiu a delegação.\nResultado:\n${resultText || '(sem resposta)'}\n\nHISTÓRICO RECENTE:\n${history}\n\nContinue o trabalho original a partir deste resultado. Não envie a mesma mensagem de novo para ${job.toName}; se precisar de outro bot, crie um novo job com send_bot_message. Responda ao humano com o próximo passo ou o resultado final.`
+    // Cria e persiste o turno de continuação ANTES do await. O job aponta para
+    // ele, então um crash/reinício não agenda uma segunda continuação e o
+    // prompt completo fica no journal desde o primeiro instante.
+    const continuationTurn = this.durable?.createTurn({
+      botId: parentBot.id,
+      parentTurnId: parentTurn.id,
+      jobId: job.id,
+      groupId: null,
+      kind: 'job-continuation',
+      chatKey,
+      prompt,
+      meta: { jobContinuation: true, jobDepth: Number(job.depth) || 1 }
+    })
+    this.durable?.updateJob(job.id, {
+      continuationStatus: 'scheduled',
+      continuationTurnId: continuationTurn?.id ?? null,
+      continuationError: null,
+      continuationScheduledAt: now()
+    })
+    this.recordEvent('job.continuation_scheduled', { jobId: job.id, turnId: continuationTurn?.id ?? parentTurn.id, data: { parentBotId: parentBot.id } })
+    const system = this.store.addMessage(defaultMessage({
       chatKey,
       botId: parentBot.id,
       author: { type: 'system', id: 'system', name: 'Sistema' },
       text: `Resultado do job ${job.id} de ${job.toName}:\n${resultText || '(sem resposta)'}`,
-      meta: { jobId: job.id, kind: 'job-result', parentTurnId: parentTurn.id, detached: true }
+      meta: { jobId: job.id, kind: 'job-result', parentTurnId: parentTurn.id }
     }))
-    return false
+    this.emit({ type: 'message', message: system })
+    try {
+      this.emit({ type: 'direct.typing', botId: parentBot.id, name: parentBot.name, typing: true })
+      const result = await this.runTurn(parentBot, {
+        prompt,
+        chatKey,
+        kind: 'job-continuation',
+        parentTurnId: parentTurn.id,
+        jobId: job.id,
+        turnId: continuationTurn?.id ?? null
+      })
+      const text = String(result.text ?? '').trim()
+      this.durable?.updateJob(job.id, { continuationStatus: 'completed', continuationTurnId: result.turnId ?? continuationTurn?.id ?? null })
+      this.recordEvent('job.continuation_completed', { jobId: job.id, turnId: result.turnId ?? parentTurn.id, data: { textLength: text.length } })
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.durable?.updateJob(job.id, { continuationStatus: 'failed', continuationError: message })
+      this.recordEvent('job.continuation_failed', { jobId: job.id, turnId: parentTurn.id, data: { error: truncate(message, 500) } })
+      this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: parentBot.id,
+        author: { type: 'system', id: 'system', name: 'Sistema' },
+        text: `A continuação automática do job ${job.id} falhou: ${message}`,
+        meta: { jobId: job.id, kind: 'job-continuation-error' }
+      }))
+      return false
+    } finally {
+      this.emit({ type: 'direct.typing', botId: parentBot.id, name: parentBot.name, typing: false })
+    }
   }
 
   async acquireComputer(bot, exec) {
@@ -1636,7 +1442,6 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
       try { item.reject(Object.assign(new Error(reason), { code: 'CANCELLED' })) } catch {}
     }
     this.queues.set(botId, kept)
-    this.cancelJobsForScope({ turnId: turnId || null, botId: turnId ? null : botId, reason })
     return active
   }
 
@@ -1676,10 +1481,6 @@ ${teamBlock}\n${economyBlock}\nAMBIENTE:\n- Diretório de trabalho compartilhado
 
   stopAll() {
     this.killSwitch = true
-    this.cancelJobsForScope({ reason: 'kill switch' })
-    this.jobQueues.clear()
-    this.activeJob.clear()
-    for (const job of this.durable?.listJobs({ limit: 2000 }) ?? []) this.cancelJob(job.id, 'kill switch')
     this.confirmations.denyAll('kill switch')
     for (const [botId] of this.controllers) this.cancelTurn(botId, 'kill switch')
     for (const [botId] of this.queues) this.cancelTurn(botId, 'kill switch')

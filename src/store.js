@@ -55,9 +55,8 @@ export function defaultBot(partial = {}) {
     computerUse: partial.computerUse !== false,
     autonomy: partial.autonomy === 'proactive' ? 'proactive' : 'on_call',
     autoLearn: partial.autoLearn === true,
-    tokenEconomy: partial.tokenEconomy !== false,
     permissionLevel: ['read', 'write', 'root'].includes(partial.permissionLevel) ? partial.permissionLevel : 'write',
-    turnTimeoutMs: toInt(partial.turnTimeoutMs, 600000, 10000, 3600000),
+    turnTimeoutMs: toInt(partial.turnTimeoutMs, 600000, 10000, 1800000),
     limits: {
       // 0 = ilimitado; valores positivos continuam limitados.
       maxSteps: toInt(partial.limits?.maxSteps, 24, 0, 200),
@@ -401,7 +400,7 @@ export class BotsStore {
       name: meta.name,
       mediaType: meta.mediaType,
       size: meta.size,
-      url: `/bots-api/uploads/${meta.id}?v=${meta.id}`
+      url: `/bots-api/uploads/${meta.id}`
     }
   }
 

@@ -8,26 +8,21 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 
-:root{color-scheme:dark;--bg-app:#0B1020;--bg-sunken:#080C18;--bg-surface:#111827;--bg-raised:#182033;--bg-hover:#1E2840;--bg-selected:#1B2450;--border-subtle:#2A3550;--border-strong:#6B7A99;--border-focus:#A5B4FC;--text:#E6EAF2;--text-2:#A8B3C7;--text-3:#8591A8;--accent:#818CF8;--accent-strong:#4F46E5;--on-accent:#FFFFFF;--accent-soft:#1E2350;--accent-text:#C7D2FE;--ok:#4ADE80;--ok-soft:#0F2A1C;--ok-text:#86EFAC;--warn:#FBBF24;--warn-soft:#2D2208;--warn-text:#FCD34D;--err:#F87171;--err-soft:#2E1215;--err-text:#FCA5A5;--info:#38BDF8;--info-soft:#0B2433;--info-text:#7DD3FC;--idle:#8591A8;--idle-soft:#1B2438;--idle-text:#A8B3C7;--font-ui:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-chat:15px;--fs-lg:18px;--fs-xl:22px;--lh-tight:1.3;--lh-body:1.55;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;--r-sm:6px;--r-md:10px;--r-lg:14px;--r-pill:999px;--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 8px 24px rgba(0,0,0,.45);--focus-ring:0 0 0 2px #0B1020,0 0 0 4px #A5B4FC;--h-control:36px;--h-row:44px;--h-tab:40px;--h-topbar:48px;--dur-fast:120ms;--dur-base:200ms;--ease:cubic-bezier(.2,.8,.2,1)}
-.bots-root{background:var(--bg-app)!important;color:var(--text)!important;font-family:var(--font-ui)!important;font-size:var(--fs-sm)!important;height:100%;min-height:0}
-.bots-header{min-height:var(--h-topbar);background:var(--bg-app)!important;border-bottom:1px solid var(--border-subtle)!important;padding:6px 16px!important}
-.bots-tabs{background:var(--bg-app)!important;border-bottom:1px solid var(--border-subtle)!important}
-.bots-tab{height:var(--h-tab);color:var(--text-2)!important;font-size:var(--fs-sm)!important;border-bottom:2px solid transparent!important;background:none!important}
-.bots-tab:hover{color:var(--text)!important;background:var(--bg-hover)!important}.bots-tab.active{color:var(--accent-text)!important;border-bottom-color:var(--accent)!important;background:transparent!important}
-.bots-sidebar{background:var(--bg-sunken)!important;border-right:1px solid var(--border-subtle)!important}
-.bots-card{background:transparent!important;border:1px solid transparent!important;border-radius:0!important;padding:8px 12px!important;min-height:56px;border-left:3px solid transparent!important;box-shadow:none!important}
-.bots-card:hover{background:var(--bg-hover)!important}.bots-card.active{background:var(--bg-selected)!important;border-left-color:var(--accent)!important}
-.bots-name{font-size:var(--fs-md)!important;font-weight:600!important;color:var(--text)!important}.bots-sub{font-size:var(--fs-xs)!important;color:var(--text-2)!important;line-height:1.4!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bots-btn{background:var(--bg-raised)!important;border:1px solid var(--border-strong)!important;color:var(--text)!important;border-radius:var(--r-sm)!important;height:var(--h-control)!important;font-size:var(--fs-sm)!important;box-shadow:none!important}
-.bots-btn:hover{background:var(--bg-hover)!important;border-color:var(--border-focus)!important}.bots-btn.primary{background:var(--accent-strong)!important;border-color:var(--accent-strong)!important;color:var(--on-accent)!important;font-weight:600!important}.bots-btn.primary:hover{filter:brightness(1.08)}.bots-btn.danger{color:var(--err-text)!important;border-color:var(--err)!important;background:var(--err-soft)!important}
-.bots-chip{font-size:var(--fs-xs)!important;font-weight:500!important;height:22px;display:inline-flex;align-items:center;gap:4px;border-radius:var(--r-pill)!important;padding:0 8px!important}.bots-chip.ok{background:var(--ok-soft)!important;color:var(--ok-text)!important}.bots-chip.warn{background:var(--warn-soft)!important;color:var(--warn-text)!important}.bots-chip.err{background:var(--err-soft)!important;color:var(--err-text)!important}.bots-chip.busy{background:var(--accent-soft)!important;color:var(--accent-text)!important}
-.bots-msgtext{font-size:var(--fs-chat)!important;line-height:var(--lh-body)!important}.bots-bubble{background:var(--bg-surface)!important;border:1px solid var(--border-subtle)!important;color:var(--text)!important;border-radius:var(--r-md)!important;box-shadow:none!important;max-width:76ch}
-.bots-msg.me .bots-bubble{background:var(--accent-strong)!important;color:var(--on-accent)!important;border:0!important}.bots-msg.system .bots-bubble{background:var(--bg-raised)!important;border-color:var(--border-subtle)!important;color:var(--text-2)!important}
-.bots-msgtext code,.bots-mono,.bots-queuebar{font-family:var(--font-mono)!important}.bots-hint{font-size:var(--fs-xs)!important;color:var(--text-3)!important}
-.bots-composer{background:var(--bg-app)!important;border-top:1px solid var(--border-subtle)!important}.bots-input,.bots-select,.bots-textarea,.bots-search{background:var(--bg-raised)!important;border:1px solid var(--border-strong)!important;color:var(--text)!important;font-size:var(--fs-sm)!important;border-radius:var(--r-sm)!important}.bots-input:focus,.bots-select:focus,.bots-textarea:focus,.bots-search:focus{border-color:var(--border-focus)!important;box-shadow:var(--focus-ring)!important;outline:none!important}
-.bots-queuebar{background:var(--bg-sunken)!important;border-bottom:1px solid var(--border-subtle)!important;color:var(--text-2)!important}.bots-workband{background:var(--bg-surface)!important;border-color:var(--border-subtle)!important}.bots-workbandhead,.bots-workrow{color:var(--text-2)!important}
-.bots-pill{background:var(--bg-raised)!important;border-color:var(--border-subtle)!important;color:var(--text-2)!important;font-size:var(--fs-xs)!important}
-.bots-errorbox{background:var(--err-soft)!important;border-color:var(--err)!important;color:var(--err-text)!important}
+:root{color-scheme:dark;--bg-app:#070a0f;--bg-sunken:#0c111a;--bg-surface:#111927;--bg-raised:#111927;--bg-hover:rgba(255,255,255,.075);--bg-selected:rgba(62,230,176,.12);--border-subtle:rgba(148,163,184,.16);--border-strong:rgba(148,163,184,.28);--border-focus:#3ee6b0;--text:#e8eef8;--text-2:#a9bdd8;--text-3:#8492a8;--accent:#3ee6b0;--accent-strong:#2dd4bf;--on-accent:#04121a;--accent-soft:rgba(62,230,176,.12);--accent-text:#bfffea;--ok:#2dd4bf;--ok-soft:rgba(62,230,176,.12);--ok-text:#bfffea;--warn:#f5c97a;--warn-soft:rgba(245,201,122,.10);--warn-text:#f5c97a;--err:#ff6b6b;--err-soft:rgba(255,107,107,.10);--err-text:#fecaca;--info:#6d8cff;--info-soft:rgba(109,140,255,.10);--info-text:#c7d2fe;--idle:#8492a8;--idle-soft:#1b2438;--idle-text:#a9bdd8;--font-ui:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,monospace;--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-chat:15px;--fs-lg:18px;--fs-xl:22px;--lh-tight:1.3;--lh-body:1.55;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;--r-sm:6px;--r-md:10px;--r-lg:14px;--r-pill:999px;--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 8px 24px rgba(0,0,0,.45);--focus-ring:0 0 0 2px #070a0f,0 0 0 4px #3ee6b0;--h-control:36px;--h-row:44px;--h-tab:40px;--h-topbar:48px;--dur-fast:120ms;--dur-base:200ms;--ease:cubic-bezier(.2,.8,.2,1)}
+.bots-root{font-family:var(--font-ui)!important;font-size:var(--fs-sm)!important;height:100%;min-height:0}
+.bots-header{min-height:var(--h-topbar);padding:6px 16px!important}
+.bots-tabs{border-bottom:1px solid var(--border-subtle)!important}
+.bots-tab{height:var(--h-tab);font-size:var(--fs-sm)!important}
+.bots-sidebar{border-right:1px solid var(--border-subtle)!important}
+.bots-card{border-radius:0!important;padding:8px 12px!important;min-height:56px;border-left:3px solid transparent!important;box-shadow:none!important}
+.bots-name{font-size:var(--fs-md)!important;font-weight:600!important}.bots-sub{font-size:var(--fs-xs)!important;line-height:1.4!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bots-btn{border-radius:var(--r-sm)!important;height:var(--h-control)!important;font-size:var(--fs-sm)!important;box-shadow:none!important}
+.bots-chip{font-size:var(--fs-xs)!important;font-weight:500!important;height:22px;display:inline-flex;align-items:center;gap:4px;border-radius:var(--r-pill)!important;padding:0 8px!important}
+.bots-msgtext{font-size:var(--fs-chat)!important;line-height:var(--lh-body)!important}.bots-bubble{border-radius:var(--r-md)!important;box-shadow:none!important;max-width:76ch}
+.bots-msgtext code,.bots-mono,.bots-queuebar{font-family:var(--font-mono)!important}.bots-hint{font-size:var(--fs-xs)!important}
+.bots-input,.bots-select,.bots-textarea,.bots-search{font-size:var(--fs-sm)!important;border-radius:var(--r-sm)!important}
+.bots-input:focus,.bots-select:focus,.bots-textarea:focus,.bots-search:focus{border-color:var(--border-focus)!important;box-shadow:var(--focus-ring)!important;outline:none!important}
+.bots-queuebar{border-bottom:1px solid var(--border-subtle)!important}
 @media (prefers-reduced-motion:reduce){.bots-root *{animation:none!important;transition:none!important}}
 .bots-root{--bots-radius:12px;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#111827);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 .bots-root *{box-sizing:border-box}
@@ -338,14 +333,14 @@ window.__ModuleLoader__.load({
 .bots-runtimegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .bots-runtimeevents{grid-column:1/-1;max-height:300px;overflow:auto}
 .bots-queuebar{display:flex;align-items:center;gap:6px;padding:6px 16px;border-bottom:1px solid var(--b-line2);font-size:11px;overflow:hidden}.bots-queuebar .bots-chip{white-space:nowrap}
-.bots-rich{white-space:normal}.bots-rich p{margin:0 0 7px;white-space:pre-wrap}.bots-rich p:last-child{margin-bottom:0}.bots-rich h3,.bots-rich h4{margin:4px 0 6px;color:#eef6ff;font-size:14px}.bots-rich ul,.bots-rich ol{margin:4px 0 8px;padding-left:21px}.bots-rich li{margin:2px 0}.bots-rich pre{margin:7px 0;max-width:100%;overflow:auto}
+.bots-rich{white-space:normal}.bots-rich p{margin:0 0 7px;white-space:pre-wrap}.bots-rich p:last-child{margin-bottom:0}.bots-rich h3,.bots-rich h4{margin:4px 0 6px;color:var(--text);font-size:14px}.bots-rich ul,.bots-rich ol{margin:4px 0 8px;padding-left:21px}.bots-rich li{margin:2px 0}.bots-rich pre{margin:7px 0;max-width:100%;overflow:auto}
 .bots-truncated{display:flex;align-items:center;gap:6px;margin-top:7px;padding:5px 7px;border-radius:6px;background:rgba(245,158,11,.1);color:#f7d391;font-size:11px}.bots-linkbtn{appearance:none;border:0;background:transparent;color:#7dd3fc;text-decoration:underline;cursor:pointer;font:inherit;font-size:11px;padding:0}
 .bots-videoinline{margin-top:7px;display:flex;flex-direction:column;gap:4px;width:min(520px,100%)}.bots-videoinline video{width:100%;max-height:300px;border-radius:8px;background:#05080d}.bots-videoinline .bots-linkbtn{align-self:flex-start}
-.bots-chattools{display:flex;align-items:center;gap:8px;padding:0 16px 6px;flex:0 0 auto}.bots-chatsearch{flex:1;display:flex;align-items:center;gap:4px;max-width:280px;margin-left:auto}.bots-chatsearch .bots-input{font-size:11px;padding:5px 8px}
-.bots-workband{flex:0 0 auto;margin:0 16px 5px;border:1px solid rgba(148,163,184,.16);border-radius:9px;background:rgba(255,255,255,.025);overflow:hidden}.bots-workbandhead{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;color:#dfe7f2;font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-workrow{width:100%;display:flex;align-items:center;gap:8px;padding:5px 9px;border:0;border-top:1px solid rgba(148,163,184,.09);background:transparent;color:#dfe7f2;font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-workrow .bots-hint{margin-left:auto}.bots-workrow:hover{background:rgba(62,230,176,.05)}
+.bots-chattools{display:flex;align-items:center;gap:2px;padding:0 16px 0;flex:0 0 auto;border-bottom:1px solid var(--b-line2);min-height:32px}.bots-chattab{appearance:none;border:0;background:transparent;color:var(--b-text-3,#8492a8);font:inherit;font-size:12px;height:32px;padding:0 8px;cursor:pointer;border-bottom:2px solid transparent;display:inline-flex;align-items:center;gap:5px}.bots-chattab:hover{color:var(--b-text,#e8eef8)}.bots-chattab.active{color:var(--b-text,#e8eef8);border-bottom-color:var(--b-accent,#3ee6b0)}.bots-tabbadge{min-width:16px;height:16px;border-radius:999px;background:rgba(62,230,176,.14);color:#bfffea;font-size:10px;display:inline-flex;align-items:center;justify-content:center;padding:0 4px}.bots-chatsearch{flex:1;display:flex;align-items:center;gap:4px;max-width:280px;margin-left:auto}.bots-chatsearch .bots-input{font-size:11px;padding:5px 8px}
+.bots-workband{flex:0 0 auto;margin:6px 16px 5px;border:1px solid var(--b-line);border-radius:9px;background:rgba(255,255,255,.025);overflow:hidden}.bots-jobcard{width:100%;display:flex;align-items:center;gap:7px;padding:6px 8px;border:0;border-top:1px solid var(--b-line2);background:transparent;color:var(--b-text,#e8eef8);font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-jobcard:hover{background:rgba(62,230,176,.05)}.bots-jobcard.stopped{border-left:2px solid var(--b-danger,#ff6b6b)}.bots-jobmain{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}.bots-jobtitle{display:flex;gap:4px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bots-jobmeta{font-size:10px;color:#8492a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bots-progress{height:3px;width:64px;background:rgba(148,163,184,.18);border-radius:999px;overflow:hidden;flex:0 0 64px}.bots-progress i{display:block;height:100%;width:45%;background:#3ee6b0;border-radius:999px;animation:botsPulse 1.4s ease-in-out infinite}.bots-progress i.stopped{width:100%;background:#ff6b6b;animation:none}.bots-progress i.queued{width:20%;background:#8492a8;animation:none}.bots-workdone{width:100%;border:0;border-top:1px solid var(--b-line2);background:transparent;color:#8492a8;font:inherit;font-size:11px;padding:5px 8px;text-align:left;cursor:pointer}.bots-workdone-row{width:100%;border:0;background:transparent;color:#a9bdd8;font:inherit;font-size:11px;padding:3px 8px;text-align:left;cursor:pointer}.bots-stopcomposer{color:#fca5a5!important;background:rgba(255,107,107,.08)!important}.bots-iconbtn{position:relative}.bots-workbandhead{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;color:#dfe7f2;font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-workrow{width:100%;display:flex;align-items:center;gap:8px;padding:5px 9px;border:0;border-top:1px solid rgba(148,163,184,.09);background:transparent;color:#dfe7f2;font:inherit;font-size:11px;cursor:pointer;text-align:left}.bots-workrow .bots-hint{margin-left:auto}.bots-workrow:hover{background:rgba(62,230,176,.05)}
 .bots-livebar{display:flex;align-items:center;gap:5px;padding:4px 16px 0;font-size:10.5px;color:#8da0b8;flex:0 0 auto}.bots-livebar b{color:#dce6f4}.bots-livebar .bots-btn{padding:1px 6px;font-size:10px;height:19px}
 .bots-savebar{position:sticky;bottom:0;z-index:2;background:rgba(13,19,30,.96);border-top:1px solid var(--b-line);padding:9px 0;margin-top:4px}.bots-jump{display:flex;align-items:center;gap:4px}.bots-jumpcount{min-width:16px;height:16px;border-radius:999px;background:#2dd4bf;color:#04121a;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 4px}
-.bots-msg.me:not(.recent) .bots-bubble{background:rgba(255,255,255,.055);border:1px solid rgba(148,163,184,.18);color:#dfe7f2;border-radius:12px}.bots-msg.me.recent .bots-bubble{background:linear-gradient(135deg,#1e4ed8,#0a8fcf);border:0;color:#fff}
+.bots-msg.me:not(.recent) .bots-bubble{background:rgba(255,255,255,.035);border:1px solid var(--b-line);color:var(--b-text);border-radius:12px}.bots-msg.me.recent .bots-bubble{background:linear-gradient(135deg,#1e4ed8,#0a8fcf);border:0;color:#fff}
 .bots-mcpform{max-width:900px;padding:16px}.bots-mcpcode{display:block;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--b-line);font-size:11px;overflow:auto}.bots-mcpsecret{margin:10px 0;padding:10px;border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.07);border-radius:10px;display:flex;flex-direction:column;gap:6px}.bots-mcpsecret code{font-size:10px;word-break:break-all}.bots-mcpcclient{border-top:1px solid var(--b-line2);padding:8px 0}.bots-mcphelp{margin-top:12px;border-top:1px solid var(--b-line2);padding-top:10px;font-size:11px}.bots-mcphelp pre{background:rgba(255,255,255,.04);border:1px solid var(--b-line);border-radius:8px;padding:10px;overflow:auto;font-size:10px}
 .bots-runtimecol{background:rgba(255,255,255,.025);border:1px solid var(--b-line2);border-radius:12px;padding:10px;min-width:0}
 .bots-runtimecol h3{margin:0 0 8px;font-size:12px;color:#dbe7f5}
@@ -449,6 +444,7 @@ window.__ModuleLoader__.load({
 .bots-typing-dots i{width:4px;height:4px;border-radius:50%;background:var(--b-accent);animation:botsBounce 1s infinite ease-in-out}
 .bots-typing-dots i:nth-child(2){animation-delay:.14s}.bots-typing-dots i:nth-child(3){animation-delay:.28s}
 @keyframes botsBounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
+@keyframes botsPulse{0%,100%{opacity:.45}50%{opacity:1}}
 @keyframes botsIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 .bots-msg{animation:botsIn .18s ease-out}
 .bots-empty{color:var(--b-muted)}
@@ -556,7 +552,10 @@ window.__ModuleLoader__.load({
     }
 
     function isAckMessage(text) {
-      return /^\s*(?:recebido|anotado(?: e confirmado)?|confirmado|ok(?: — standby)?|entendido|ciente)[.!]?\s*$/iu.test(String(text ?? '').trim())
+      const value = String(text ?? '').trim()
+      if (!value || value.length > 320) return false
+      if (/^(?:recebido|anotado|anotei|confirmado|ok(?:\s*[—–-]\s*standby)?|entendido|ciente)\b/iu.test(value)) return true
+      return /vou levar isso em conta|resposta interrompida/iu.test(value)
     }
 
     function initials(name) {
@@ -758,6 +757,7 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M9 8h6M9 12h6M9 16h4' })
     )
     const IconPlus = (p) => h(Svg, p, h('path', { d: 'M12 5v14M5 12h14' }))
+    const IconSearch = (p) => h(Svg, p, h('circle', { cx: 11, cy: 11, r: 7 }), h('path', { d: 'm20 20-4-4' }))
     const IconSend = (p) => h(Svg, p, h('path', { d: 'm4 4 17 8-17 8 3-8-3-8Z' }), h('path', { d: 'M7 12h14' }))
     const IconStop = (p) => h(Svg, p, h('rect', { x: 6, y: 6, width: 12, height: 12, rx: 2 }))
     const IconPlay = (p) => h(Svg, p, h('path', { d: 'M8 5v14l11-7-11-7Z' }))
@@ -1454,7 +1454,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ChatComposer({ placeholder, onSend, disabled, reply, onCancelReply, mentionOptions, onUpload, quick, permission, draft, droppedFiles }) {
+    function ChatComposer({ placeholder, onSend, disabled, reply, onCancelReply, mentionOptions, onUpload, quick, permission, draft, droppedFiles, onStop, running }) {
       const [text, setText] = useState('')
       const [attachments, setAttachments] = useState([])
       const [pendingUploads, setPendingUploads] = useState([])
@@ -1813,33 +1813,52 @@ window.__ModuleLoader__.load({
               }
             }
           }),
+          running && onStop ? h('button', { className: 'bots-iconbtn bots-stopcomposer', onClick: onStop, title: 'Parar execução', 'aria-label': 'Parar execução' }, h(IconStop, { size: 15 })) : null,
           h('button', { className: 'bots-sendbtn', onClick: send, disabled: disabled || uploading || (!text.trim() && attachments.length === 0), title: 'Enviar', 'aria-label': 'Enviar' }, uploading ? h('span', null, '…') : h(IconSend, { size: 15 }))
         )
       )
     }
 
-    function WorkBand({ groups, statuses, onOpen }) {
-      const [open, setOpen] = useState(true)
-      if (!groups?.length) return null
-      const active = groups.filter((group) => !group.latest.reply).length
+    function WorkBand({ jobs, onJob, botMap }) {
+      const [showDone, setShowDone] = useState(false)
+      const now = Date.now()
+      const active = (jobs ?? []).filter((job) => ['running', 'queued', 'awaiting'].includes(job.status))
+      const live = active.filter((job) => now - Number(job.updatedAt ?? job.createdAt ?? 0) < 120000)
+      const stale = active.filter((job) => now - Number(job.updatedAt ?? job.createdAt ?? 0) >= 120000)
+      const done = (jobs ?? []).filter((job) => ['completed', 'failed', 'cancelled', 'interrupted'].includes(job.status))
+      if (active.length === 0 && done.length === 0) return null
+      const label = (job) => {
+        if (stale.includes(job)) return 'parado'
+        if (job.status === 'queued') return 'na fila'
+        return 'executando'
+      }
+      const card = (job) => {
+        const stopped = stale.includes(job)
+        const elapsed = Math.max(0, Math.round((now - Number(job.startedAt ?? job.createdAt ?? now)) / 1000))
+        const signal = Math.max(0, Math.round((now - Number(job.updatedAt ?? job.createdAt ?? now)) / 1000))
+        return h('button', { key: job.id, className: cx('bots-jobcard', stopped && 'stopped'), onClick: () => onJob?.(job) },
+          h(Avatar, { value: null, name: job.toName ?? 'bot', size: 20 }),
+          h('span', { className: 'bots-jobmain' },
+            h('span', { className: 'bots-jobtitle' }, h('b', null, job.toName ?? 'bot'), h('span', null, stopped ? ' · sem sinal' : ` · ${job.status === 'queued' ? 'na fila' : 'executando'}`)),
+            h('span', { className: 'bots-jobmeta' }, `${job.text ? String(job.text).replace(/\s+/gu, ' ').slice(0, 90) : 'sem descrição'} · ${formatDuration(elapsed * 1000)} · sinal ${signal}s`)
+          ),
+          h('span', { className: cx('bots-chip', stopped ? 'err' : job.status === 'queued' ? 'idle' : 'ok') }, stopped ? 'parado' : job.status === 'queued' ? 'na fila' : 'ativo'),
+          h('span', { className: 'bots-progress' }, h('i', { className: stopped ? 'stopped' : job.status === 'queued' ? 'queued' : '' }))
+        )
+      }
       return h('div', { className: 'bots-workband' },
-        h('button', { className: 'bots-workbandhead', onClick: () => setOpen((value) => !value) },
+        h('div', { className: 'bots-workbandhead' },
           h(IconNetwork, { size: 13 }), h('b', null, 'Trabalho em andamento'),
-          active ? h('span', { className: 'bots-chip warn' }, `${active} ativo${active > 1 ? 's' : ''}`) : h('span', { className: 'bots-chip ok' }, 'concluído'),
-          h('span', { className: 'bots-hint' }, open ? '▾' : '▸')
+          live.length ? h('span', { className: 'bots-chip ok' }, `${live.length} ativo${live.length > 1 ? 's' : ''}`) : null,
+          stale.length ? h('span', { className: 'bots-chip err' }, `${stale.length} parado${stale.length > 1 ? 's' : ''}`) : null
         ),
-        open ? groups.slice(0, 6).map((group) => {
-          const status = statuses[group.latest.toBotId]
-          return h('button', { key: group.key, className: 'bots-workrow', onClick: () => onOpen(group) },
-            h('span', null, h('b', null, group.latest.fromName?.split(' ')[0]), ' → ', h('b', null, group.latest.toName?.split(' ')[0])),
-            h('span', { className: cx('bots-chip', group.latest.reply ? 'ok' : status?.status === 'error' ? 'err' : 'warn') }, group.latest.reply ? 'concluiu' : (status?.task || 'executando')),
-            h('span', { className: 'bots-hint' }, clock(group.latest.reply ? group.latest.updatedAt : group.latest.createdAt))
-          )
-        }) : null
+        live.concat(stale).slice(0, 8).map(card),
+        done.length ? h('button', { className: 'bots-workdone', onClick: () => setShowDone((value) => !value) }, `${done.length} concluído${done.length > 1 ? 's' : ''} ${showDone ? '▾' : '▸'}`) : null,
+        showDone ? done.slice(-8).map((job) => h('button', { key: job.id, className: 'bots-workdone-row', onClick: () => onJob?.(job) }, `${job.toName ?? 'bot'} · ${statusPt[job.status] ?? job.status} · ${new Date(job.updatedAt ?? job.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`)) : null
       )
     }
 
-    function ChatThread({ messages, botMap, typing, typingStatus, execution, onSend, onReply, onOpenArtifact, placeholder, mentionOptions, onStop, stopName, onUpload, quick, onTrace, approvals = [], onApproval, permission, network = [], statuses = {} }) {
+    function ChatThread({ messages, jobs = [], onJob, botMap, typing, typingStatus, execution, onSend, onReply, onOpenArtifact, placeholder, mentionOptions, onStop, stopName, onUpload, quick, onTrace, approvals = [], onApproval, permission, network = [], statuses = {} }) {
       const [reply, setReply] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
       const [atBottom, setAtBottom] = useState(true)
@@ -1847,6 +1866,7 @@ window.__ModuleLoader__.load({
       const [dragActive, setDragActive] = useState(false)
       const [networkRecord, setNetworkRecord] = useState(null)
       const [showEvents, setShowEvents] = useState(false)
+      const [searchOpen, setSearchOpen] = useState(false)
       const [query, setQuery] = useState('')
       const [newCount, setNewCount] = useState(0)
       const dragDepth = useRef(0)
@@ -1922,20 +1942,28 @@ window.__ModuleLoader__.load({
         const files = Array.from(event.dataTransfer?.files ?? [])
         if (files.length > 0) setDroppedFiles({ files, nonce: Date.now() })
       }
+      useEffect(() => {
+        const onKey = (event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); setSearchOpen(true); setTimeout(() => document.querySelector('.bots-chatsearch input')?.focus(), 0) }
+          if (event.key === 'Escape' && searchOpen) { setSearchOpen(false); setQuery('') }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [searchOpen])
       return h('div', { className: 'bots-chat', onDragEnter, onDragOver, onDragLeave, onDrop },
         dragActive ? h('div', { className: 'bots-dropzone' }, h(IconUpload, { size: 28 }), h('b', null, 'Solte para anexar'), h('span', null, 'Imagens e arquivos entram como anexo no campo.')) : null,
         h('div', { className: 'bots-chatbody' },
         h('div', { className: 'bots-chattools' },
-          h('div', { className: 'bots-seg' },
-            h('button', { className: cx('bots-segbtn', !showEvents && 'active'), onClick: () => setShowEvents(false) }, 'Conversa'),
-            h('button', { className: cx('bots-segbtn', showEvents && 'active'), onClick: () => setShowEvents(true) }, `Eventos${groupedNetwork.length ? ` (${groupedNetwork.length})` : ''}`)
-          ),
-          h('div', { className: 'bots-chatsearch' },
-            h('input', { className: 'bots-input', placeholder: 'Buscar no chat…', value: query, onChange: (event) => setQuery(event.target.value) }),
-            query ? h('button', { className: 'bots-x', onClick: () => setQuery('') }, '×') : null
-          )
+          h('button', { className: cx('bots-chattab', !showEvents && 'active'), onClick: () => setShowEvents(false) }, 'Conversa'),
+          h('button', { className: cx('bots-chattab', showEvents && 'active'), onClick: () => setShowEvents(true) }, 'Eventos', groupedNetwork.length ? h('span', { className: 'bots-tabbadge' }, groupedNetwork.length) : null),
+          h('div', { className: 'bots-spacer' }),
+          searchOpen ? h('div', { className: 'bots-chatsearch' },
+            h(IconSearch, { size: 14 }),
+            h('input', { className: 'bots-input', autoFocus: true, placeholder: 'Buscar…', value: query, onChange: (event) => setQuery(event.target.value) }),
+            h('button', { className: 'bots-x', onClick: () => { setSearchOpen(false); setQuery('') } }, '×')
+          ) : h('button', { className: 'bots-iconbtn', title: 'Buscar no chat (Ctrl+F)', 'aria-label': 'Buscar no chat', onClick: () => setSearchOpen(true) }, h(IconSearch, { size: 15 }))
         ),
-        !showEvents ? h(WorkBand, { groups: groupedNetwork, statuses, onOpen: setNetworkRecord }) : null,
+        !showEvents ? h(WorkBand, { jobs, botMap, onJob }) : null,
         h('div', { className: 'bots-messages', ref: listRef, onScroll: (event) => { const el = event.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48) } },
           timeline.length === 0 ? h('div', { className: 'bots-empty', style: { padding: 24 } },
             h('h3', null, 'Nenhuma mensagem ainda'),
@@ -1976,13 +2004,7 @@ window.__ModuleLoader__.load({
         ),
         !atBottom && messages.length > 0 ? h('button', { className: 'bots-jump', onClick: scrollToBottom, title: 'Ir para as últimas mensagens', 'aria-label': 'Ir para as últimas mensagens' }, h(IconChevronDown, { size: 18 }), newCount ? h('span', { className: 'bots-jumpcount' }, newCount) : null) : null
         ),
-        h('div', { className: 'bots-livebar' },
-          h('span', { className: cx('bots-dot', execution?.stale ? 'err' : typing ? 'busy' : 'on') }),
-          h('b', null, stopName ?? 'bot'), h('span', null, execution ? ` · executando · passo ${execution.step ?? 0} · ${formatDuration(Date.now() - (execution.startedAt ?? Date.now()))}` : ' · ocioso'),
-          h('div', { className: 'bots-spacer' }),
-          h('button', { className: 'bots-btn sm danger', disabled: !typing, title: typing ? 'Parar a execução' : 'nada em execução', onClick: onStop }, h(IconStop, { size: 11 }), 'Parar')
-        ),
-        h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles }),
+        h(ChatComposer, { placeholder: placeholder ?? 'Escreva uma mensagem…', onSend: (text, quoted, files) => { onSend(text, quoted, files); setReply(null); setEditDraft(null); setAtBottom(true) }, reply, onCancelReply: () => setReply(null), mentionOptions, onUpload, quick, permission, draft: editDraft, droppedFiles, onStop, running: Boolean(typing) }),
         networkRecord ? h(InterbotModal, { group: networkRecord, onClose: () => setNetworkRecord(null) }) : null
       )
     }
@@ -2053,7 +2075,6 @@ window.__ModuleLoader__.load({
               h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.computerUse, onChange: (e) => setForm({ ...form, computerUse: e.target.checked }) }), 'Pode usar o computador'),
               h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.canManage, onChange: (e) => setForm({ ...form, canManage: e.target.checked }) }), 'Pode gerenciar outros bots (gestor)')
               ,h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.autoLearn, onChange: (e) => setForm({ ...form, autoLearn: e.target.checked }) }), 'Auto aprendizado (registrar erros)')
-              ,h('label', { className: 'bots-switch', style: { marginTop: 6 } }, h('input', { type: 'checkbox', checked: form.tokenEconomy, onChange: (e) => setForm({ ...form, tokenEconomy: e.target.checked }) }), 'Economia de tokens')
             )
           ),
           h('div', { className: 'bots-grid2' },
@@ -2255,10 +2276,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/hora (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensHour, onChange: (e) => setForm({ ...form, maxTokensHour: Number(e.target.value) }) })),
             h('div', { className: 'bots-field' }, h('span', { className: 'bots-label' }, 'Tokens/dia (0 = ilimitado)'), h('input', { className: 'bots-input', type: 'number', value: form.maxTokensDay, onChange: (e) => setForm({ ...form, maxTokensDay: Number(e.target.value) }) }))
           ),
-          h('div', { className: 'bots-field' },
+          Object.prototype.hasOwnProperty.call(bot, 'tokenEconomy') ? h('div', { className: 'bots-field' },
             h('label', { className: 'bots-switch' }, h('input', { type: 'checkbox', checked: form.tokenEconomy, onChange: (e) => setForm({ ...form, tokenEconomy: e.target.checked }) }), 'Economia de tokens'),
             h('span', { className: 'bots-hint' }, 'Se marcado, as respostas ficam mais curtas. Se desmarcado, o bot fala normal e natural. Pode reduzir a qualidade de roteiros e conversas longas.')
-          ),
+          ) : null,
           h('div', { className: 'bots-field' },
             h('span', { className: 'bots-label' }, 'Ferramentas disponíveis'),
             h('span', { className: 'bots-hint' }, 'Tudo que o DSH tem é herdado; desmarque o que este bot não pode usar.'),
@@ -2774,7 +2795,6 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'bots-spacer' }),
           h('div', { className: 'bots-actions' },
-            h(StopBotButton, { store, botId: bot.id, name: bot.name, disabled: !active }),
             h('button', { className: 'bots-btn sm', title: bot.paused ? 'Retomar o bot: volta a aceitar mensagens e rotinas' : 'Pausar o bot: impede novas respostas até retomar', onClick: () => store.api(`bots/${bot.id}/${bot.paused ? 'resume' : 'pause'}`, {}).catch(() => {}) }, bot.paused ? h(IconPlay, { size: 13 }) : h(IconPause, { size: 13 }), bot.paused ? 'Retomar bot' : 'Pausar bot'),
             h('button', { className: 'bots-btn sm', onClick: exportBot }, h(IconDown, { size: 13 }), 'Exportar')
           )
@@ -2789,6 +2809,8 @@ window.__ModuleLoader__.load({
           typing,
           typingStatus: status,
           execution,
+          jobs: (state.runtime?.jobs ?? []).filter((job) => job.fromBotId === bot.id || job.toBotId === bot.id),
+          onJob: setJobDetail,
           onSend: send,
           onOpenArtifact,
           placeholder: `Mensagem para ${bot.name}… use @OutroBot para chamar outro bot`,
@@ -2960,6 +2982,8 @@ window.__ModuleLoader__.load({
           typing,
           typingStatus: status,
           execution,
+          jobs: (state.runtime?.jobs ?? []).filter((job) => job.fromBotId === bot.id || job.toBotId === bot.id),
+          onJob: setJobDetail,
           onSend: send,
           onOpenArtifact,
           placeholder: group.paused ? 'Grupo pausado — envie para retomar…' : 'Escreva para o grupo… use @Nome para chamar um bot',

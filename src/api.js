@@ -10,7 +10,7 @@ import { McpService } from './mcp.js'
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 
 const TOOL_NAMES = [
-  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'send_file', 'run_script', 'write_many', 'tts_single', 'transcribe_words', 'hf_project', 'hf_check', 'hf_snapshot', 'hf_render', 'status_update', 'chat_reply', 'get_bot_job', 'create_bot',
+  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'send_bot_message', 'send_file', 'run_script', 'write_many', 'status_update', 'chat_reply', 'get_bot_job', 'wait_bot_job', 'create_bot',
   'computer_screenshot', 'computer_mouse', 'computer_type', 'computer_key', 'computer_scroll',
   'computer_open_app', 'computer_windows', 'computer_wait', 'computer_release'
 ]
@@ -19,7 +19,7 @@ function sendJson(res, status, value) {
   const body = JSON.stringify(value)
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store, no-cache, must-revalidate',
+    'cache-control': 'no-store',
     'x-content-type-options': 'nosniff'
   })
   res.end(body)
@@ -126,16 +126,15 @@ function sanitizeBotInput(input) {
   return {
     name: asString(input?.name, 120, 'Novo bot'),
     description: asString(input?.description, 600, ''),
-    personality: asString(input?.personality, 24000, ''),
+    personality: asString(input?.personality, 6000, ''),
     model: sanitizeModel(input?.model),
     disabledTools: asStringArray(input?.disabledTools, 80, 80),
     computerUse: input?.computerUse !== false,
     canManage: input?.canManage === true,
     accessMode: input?.accessMode === 'full' ? 'full' : 'confirm',
-    turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 3600000),
+    turnTimeoutMs: toInt(input?.turnTimeoutMs, 600000, 10000, 1800000),
     autonomy: input?.autonomy === 'proactive' ? 'proactive' : 'on_call',
     autoLearn: input?.autoLearn === true,
-    tokenEconomy: input?.tokenEconomy !== false,
     limits: {
       // 0 = ilimitado; valores positivos continuam limitados.
       maxSteps: toInt(input?.limits?.maxSteps, 24, 0, 200),
@@ -156,7 +155,7 @@ function publicBot(bot, runner) {
       maxSteps: Number(bot.limits?.maxSteps) === 0 ? 0 : Math.max(1, Math.min(200, Number(bot.limits?.maxSteps) || 24)),
       maxTokensHour: Number(bot.limits?.maxTokensHour) === 0 ? 0 : Math.max(1, Math.min(100000000, Number(bot.limits?.maxTokensHour) || 250000)),
       maxTokensDay: Number(bot.limits?.maxTokensDay) === 0 ? 0 : Math.max(1, Math.min(1000000000, Number(bot.limits?.maxTokensDay) || 1000000)),
-      turnTimeoutMs: Math.max(10000, Math.min(3600000, Number(bot.turnTimeoutMs) || 600000))
+      turnTimeoutMs: Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || 600000))
     },
     memoryCount: 0
   }
@@ -174,13 +173,12 @@ function sseHead(res) {
     'x-accel-buffering': 'no',
     'x-content-type-options': 'nosniff'
   })
-  res.write('retry: 3000\n\n')
+  res.write('retry: 1500\n\n')
 }
 
 function sseSend(res, data) {
   try {
-    const id = Number(data?.seq)
-    res.write(`${Number.isFinite(id) ? `id: ${id}\n` : ''}data: ${JSON.stringify(data)}\n\n`)
+    res.write(`data: ${JSON.stringify(data)}\n\n`)
   } catch {}
 }
 
@@ -198,8 +196,6 @@ export class BotsApi {
     this.logger = logger
     this.clients = new Set()
     this.desktopClients = new Set()
-    this.eventSeq = 0
-    this.eventHistory = []
     this.desktopTimer = null
     this.broadcast = (event) => this.broadcastEvent(event)
   }
@@ -231,11 +227,7 @@ export class BotsApi {
   }
 
   broadcastEvent(event) {
-    this.eventSeq += 1
-    const stamped = { ...event, seq: this.eventSeq }
-    this.eventHistory.push(stamped)
-    if (this.eventHistory.length > 600) this.eventHistory.splice(0, this.eventHistory.length - 600)
-    for (const res of this.clients) sseSend(res, stamped)
+    for (const res of this.clients) sseSend(res, event)
   }
 
   async handle(req, res) {
@@ -352,14 +344,10 @@ export class BotsApi {
   handleEvents(req, res) {
     sseHead(res)
     this.clients.add(res)
-    const last = Number(req.headers['last-event-id'] || new URL(req.url, 'http://x').searchParams.get('lastEventId')) || 0
-    if (last > 0) {
-      for (const event of this.eventHistory) if (Number(event.seq) > last) sseSend(res, event)
-    }
-    sseSend(res, { type: 'hello', at: now(), seq: this.eventSeq })
+    sseSend(res, { type: 'hello', at: now() })
     const ping = setInterval(() => {
       try { res.write(': ping\n\n') } catch {}
-    }, 15000)
+    }, 20000)
     ping.unref?.()
     req.on('close', () => {
       clearInterval(ping)
@@ -462,8 +450,6 @@ export class BotsApi {
       models,
       toolNames: TOOL_NAMES,
       runtime: {
-        interbotDepth: Number(this.config.interbotDepth) || 8,
-        turnSoftCap: Number(this.config.turnSoftCap) || 12,
         turns: (this.durable?.listTurns({ limit: 50 }) ?? []).map((turn) => ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })),
         jobs: this.durable?.listJobs({ limit: 50 }) ?? [],
         approvals: this.durable?.listApprovals({ limit: 50 }) ?? []
@@ -695,7 +681,7 @@ export class BotsApi {
         'content-type': types[ext] ?? 'application/octet-stream',
         'content-length': bytes.data.length,
         'content-disposition': `attachment; filename="${name.replace(/["\r\n]/gu, '_')}"`,
-        'cache-control': 'no-store, no-cache, must-revalidate',
+        'cache-control': 'no-store',
         'x-content-type-options': 'nosniff'
       })
       res.end(bytes.data)
@@ -797,6 +783,17 @@ export class BotsApi {
       attachments
     }))
     this.broadcast({ type: 'message', message: human })
+    if (this.isStatusQuery(text) && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
+      const report = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'bot', id: bot.id, name: bot.name },
+        text: this.buildStatusReport(bot),
+        meta: { statusReport: true }
+      }))
+      this.broadcast({ type: 'message', message: report })
+      return sendJson(res, 200, { ok: true, message: human, status: report })
+    }
     const execution = this.runner.getExecution(bot.id)
     if (execution) {
       void this.runner.converseWhileBusy(bot, { text, chatKey }).catch(() => {})
@@ -861,8 +858,7 @@ export class BotsApi {
         for (const target of targets) {
           let answer = ''
           try {
-            const sent = await this.runner.sendInterbot(bot, target, forwarded)
-            answer = `Trabalho disparado em ${target.name} (job ${sent?.jobId ?? '?'}). O resultado volta ao turno pai.`
+            answer = await this.runner.sendInterbot(bot, target, forwarded, { wait: true }) ?? ''
           } catch (error) {
             answer = `(falha ao falar com ${target.name}: ${error instanceof Error ? error.message : String(error)})`
           }
@@ -877,11 +873,11 @@ HISTÓRICO RECENTE:
 ${history}
 
 O humano mencionou e pediu para falar com: ${answers.map(({ target }) => target.name).join(', ')}.
-Eu disparei o trabalho em paralelo:
+Eu já enviei a mensagem e recebi:
 
 ${relay}
 
-Agora responda ao humano como ${bot.name}. Confirme que disparou para ${answers.map(({ target }) => target.name).join(', ')}; não invente resposta, não espere e não chame send_bot_message de novo para esses bots. Diga que o resultado volta quando terminar.`
+Agora responda ao humano como ${bot.name}. Confirme que falou com ${answers.map(({ target }) => target.name).join(', ')} e inclua a resposta recebida, no formato "${answers[0]?.target.name ?? 'bot'} respondeu: ...". Não chame send_bot_message de novo para esses bots.`
         const result = await this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct-mention-relay', disableInterbot: true })
         if (!result?.stopped) {
           const textOut = String(result.text ?? '').trim()
@@ -931,11 +927,13 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
       const resultPromise = this.runner.runTurn(bot, { prompt, chatKey, kind: 'direct', turnId: executionTurn?.id ?? null })
       const result = await resultPromise
       if (result?.stopped) {
-        const partial = String(result.text ?? '').trim()
-        if (partial) {
-          const message = this.store.addMessage(defaultMessage({ chatKey, botId: bot.id, author: { type: 'bot', id: bot.id, name: bot.name }, text: redact(partial), meta: { turnId: result.turnId, interrupted: true } }))
-          this.broadcast({ type: 'message', message })
-        }
+        const message = this.store.addMessage(defaultMessage({
+          chatKey,
+          botId: bot.id,
+          author: { type: 'system', id: 'system', name: 'Sistema' },
+          text: 'Resposta interrompida.'
+        }))
+        this.broadcast({ type: 'message', message })
         return
       }
       const textOut = String(result.text ?? '').trim()
@@ -953,8 +951,12 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
       this.broadcast({ type: 'message', message })
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error)
-      if (/cancelad|interrompid/iu.test(raw)) return
-      const message = this.store.addMessage(defaultMessage({ chatKey, botId: bot.id, author: { type: 'system', id: 'system', name: 'Sistema' }, text: `Erro ao responder: ${raw}` }))
+      const message = this.store.addMessage(defaultMessage({
+        chatKey,
+        botId: bot.id,
+        author: { type: 'system', id: 'system', name: 'Sistema' },
+        text: /cancelad|interrompid/iu.test(raw) ? 'Resposta interrompida.' : `Erro ao responder: ${raw}`
+      }))
       this.broadcast({ type: 'message', message })
     } finally {
       this.broadcast({ type: 'direct.typing', botId: bot.id, name: bot.name, typing: false })
