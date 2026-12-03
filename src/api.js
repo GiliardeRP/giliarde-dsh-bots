@@ -6,6 +6,7 @@ import { asString, asStringArray, now, redact, safeJson, toInt } from './util.js
 import { chatKeyForBot, chatKeyForGroup, defaultBot, defaultGroup, defaultMessage, defaultRoutine } from './store.js'
 import { nextRunAt as nextRoutineRun } from './routines.js'
 import { McpService } from './mcp.js'
+import { classifyInput } from './dispatcher.js'
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 
@@ -784,7 +785,16 @@ export class BotsApi {
       attachments
     }))
     this.broadcast({ type: 'message', message: human })
-    if (this.isStatusQuery(text) && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
+    const intent = classifyInput(text)
+    if (intent.kind === 'cancel' && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
+      this.runner.cancelTurn(bot.id, 'cancelado pelo humano')
+      return sendJson(res, 200, { ok: true, message: human, cancelled: true })
+    }
+    if (intent.kind === 'steer' && this.runner.controllers?.has(bot.id)) {
+      const active = this.runner.activeRuns?.get(bot.id)?.run
+      if (active) { this.runner.durable?.addGuidance(active.id, text); return sendJson(res, 200, { ok: true, message: human, guidance: true }) }
+    }
+    if (intent.kind === 'status' && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
       const report = this.store.addMessage(defaultMessage({
         chatKey,
         botId: bot.id,
