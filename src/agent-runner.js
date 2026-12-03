@@ -4,6 +4,7 @@ import path from 'node:path'
 import { now, redact, truncate } from './util.js'
 import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
+import { capabilitiesFor, capabilityDenied } from './capabilities.js'
 import { JobRegistry } from './job-registry.js'
 import { InboxStore } from './inbox.js'
 import { Outbox } from './outbox.js'
@@ -338,16 +339,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     if (dshBots && stateFile) {
       return 'Acesso bloqueado: configuração/journal do DSH (state.json/runtime.json) não é acessível por ferramentas de bot. Use a interface humana.'
     }
-    const level = bot.permissionLevel ?? 'write'
-    if (level === 'read') {
-      const blocked = new Set(['bash', 'write', 'write_many', 'run_script', 'edit', 'create_bot', 'send_bot_message', 'computer_mouse', 'computer_type', 'computer_key', 'computer_open_app', 'computer_scroll'])
-      if (blocked.has(toolName)) return `Permissão somente leitura: ${toolName} bloqueado. Eleve o nível no botão de permissões ao lado do @.`
-    }
-    if (level === 'write' && toolName === 'bash') {
-      const command = String(args?.command ?? '')
-      if (/\b(?:sudo|su|pkexec|doas)\b/u.test(command)) return 'Permissão leitura/escrita não permite root. Selecione Root no botão de permissões.'
-    }
-    return null
+    return capabilityDenied(bot, toolName, args)
+  }
+
+  capabilities(bot) {
+    return capabilitiesFor(bot)
   }
 
   learnFromError(bot, { error, tool = null, args = null, stage = 'tool', turnId = null } = {}) {
@@ -399,7 +395,13 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const risk = classifyToolCall(tool.name, args)
     if (risk && bot.permissionLevel !== 'root') {
       if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Esperando você aprovar', detail: `${tool.name}: ${risk}`, tool: tool.name })
-      const approved = await this.confirmations.request({ bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId, replaySafe: tool.replaySafe === true })
+      const turn = turnId ? this.durable?.getTurn(turnId) : null
+      const approved = await this.confirmations.request({
+        bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId,
+        threadId: turn?.threadId ?? null,
+        parentTurnId: turn?.parentTurnId ?? null,
+        replaySafe: tool.replaySafe === true
+      })
       if (!approved) return { content: [{ type: 'text', text: `Ação "${tool.name}" exige confirmação do humano e foi negada.` }], isError: true }
     }
     let value

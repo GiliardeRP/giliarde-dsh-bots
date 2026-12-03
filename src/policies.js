@@ -86,6 +86,9 @@ export class ConfirmationQueue {
       risk: approval.reason,
       turnId: approval.turnId,
       toolCallId: approval.toolCallId,
+      threadId: approval.threadId ?? null,
+      parentTurnId: approval.parentTurnId ?? null,
+      delegatedScope: approval.delegatedScope ?? 'call',
       createdAt: approval.createdAt,
       expiresAt: approval.expiresAt,
       restored,
@@ -132,7 +135,7 @@ export class ConfirmationQueue {
     })
   }
 
-  async request({ bot, groupId = null, tool, args, reason, signal, turnId = null, toolCallId = null, timeoutMs = this.timeoutMs }) {
+  async request({ bot, groupId = null, tool, args, reason, signal, turnId = null, toolCallId = null, threadId = null, parentTurnId = null, timeoutMs = this.timeoutMs }) {
     if (!this.store.settings().requireConfirmation) return true
     // Idempotência da aprovação: a mesma chamada de ferramenta no mesmo turno
     // reutiliza o pedido persistido, mesmo depois de um reinício.
@@ -150,6 +153,23 @@ export class ConfirmationQueue {
       if (entry.status === 'denied' || entry.status === 'expired') return false
       return this._wait(entry, signal)
     }
+    const grant = this.durable?.findApprovalGrant({ threadId, tool, reason })
+    if (grant) {
+      this.store.addAudit({
+        kind: 'approval-delegated',
+        turnId,
+        botId: bot?.id ?? null,
+        groupId,
+        tool,
+        args: redact(args),
+        risk: reason,
+        approvalId: grant.id,
+        result: `grant:${grant.id}`
+      })
+      this.durable?.appendEvent({ type: 'approval.delegated', turnId, approvalId: grant.id, data: { tool, threadId, grantId: grant.id } })
+      this.emit({ type: 'approval.delegated', grant, tool, turnId, threadId })
+      return true
+    }
     const id = uid('ask')
     const turn = turnId ? this.durable?.getTurn(turnId) : null
     const effectiveTimeout = Math.max(1000, Number(timeoutMs) || 300000, turn?.deadlineAt ? Number(turn.deadlineAt) - now() + 60000 : 0)
@@ -164,6 +184,9 @@ export class ConfirmationQueue {
       risk: reason,
       turnId,
       toolCallId,
+      threadId,
+      parentTurnId,
+      delegatedScope: 'call',
       createdAt: now(),
       expiresAt: now() + effectiveTimeout,
       restored: false,
@@ -182,6 +205,8 @@ export class ConfirmationQueue {
       reason,
       turnId,
       toolCallId,
+      threadId,
+      parentTurnId,
       timeoutMs: effectiveTimeout
     })
     this.store.addAudit({
@@ -200,18 +225,29 @@ export class ConfirmationQueue {
     return this._wait(entry, signal)
   }
 
-  resolve(id, approved, note = '') {
+  resolve(id, approved, note = '', { scope = 'call' } = {}) {
     const entry = this.pending.get(id)
     const durable = this.durable?.getApproval(id)
     if (!entry && !durable) return false
     if (entry?.timer) clearTimeout(entry.timer)
     this.pending.delete(id)
+    const source = entry ?? durable
+    const delegatedScope = approved && scope === 'thread' && source?.threadId ? 'thread' : 'call'
     this.durable?.updateApproval(id, {
       status: approved ? 'approved' : 'denied',
       result: approved ? 'approved' : `denied${note ? `:${note}` : ''}`,
+      delegatedScope,
       resolvedAt: now()
     })
-    const source = entry ?? durable
+    if (delegatedScope === 'thread') {
+      const grant = this.durable?.addApprovalGrant({
+        threadId: source.threadId,
+        tool: source.tool,
+        reason: source.reason,
+        createdBy: 'human'
+      })
+      if (grant) this.durable?.appendEvent({ type: 'approval.granted', turnId: source.turnId, approvalId: id, data: { grantId: grant.id, threadId: source.threadId, tool: source.tool, reason: source.reason } })
+    }
     this.store.addAudit({
       kind: 'approval-result',
       turnId: source?.turnId,
@@ -223,8 +259,8 @@ export class ConfirmationQueue {
       approvalId: id,
       result: approved ? 'approved' : `denied${note ? `:${note}` : ''}`
     })
-    this.durable?.appendEvent({ type: 'approval.resolved', turnId: source?.turnId, approvalId: id, data: { approved: Boolean(approved), note } })
-    this.emit({ type: 'approval.resolved', id, approved })
+    this.durable?.appendEvent({ type: 'approval.resolved', turnId: source?.turnId, approvalId: id, data: { approved: Boolean(approved), note, delegatedScope } })
+    this.emit({ type: 'approval.resolved', id, approved, delegatedScope })
     for (const resolve of entry?.waiters ?? []) resolve(Boolean(approved))
     return true
   }

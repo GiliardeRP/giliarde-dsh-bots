@@ -508,3 +508,38 @@ test('conclusão de job retoma automaticamente o bot que delegou', async () => {
   await durable.close()
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
+
+test('T32 aprovação delegada por thread autoriza somente o mesmo tool/risk naquela thread', async () => {
+  const { root, store, durable } = await setup()
+  const bot = await addBot(store, { name: 'Delegation' })
+  const queue = new ConfirmationQueue({ store, durable, emit() {}, logger: { warn() {} }, timeoutMs: 5000 })
+  const first = queue.request({
+    bot, tool: 'bash', args: { command: 'sudo id' }, reason: 'system_config',
+    turnId: 'turn-parent', threadId: 'thread-1', parentTurnId: null
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const approval = durable.listApprovals({ limit: 1 })[0]
+  assert.equal(approval.threadId, 'thread-1')
+  queue.resolve(approval.id, true, '', { scope: 'thread' })
+  assert.equal(await first, true)
+  assert.equal(durable.getApproval(approval.id).delegatedScope, 'thread')
+  assert.equal(durable.listApprovalGrants({ threadId: 'thread-1' }).length, 1)
+
+  const delegated = await queue.request({
+    bot, tool: 'bash', args: { command: 'sudo id' }, reason: 'system_config',
+    turnId: 'turn-child', threadId: 'thread-1', parentTurnId: 'turn-parent'
+  })
+  assert.equal(delegated, true)
+  assert.equal(durable.listApprovals({ limit: 10 }).length, 1, 'grant não deve criar nova aprovação')
+  const other = queue.request({
+    bot, tool: 'bash', args: { command: 'sudo id' }, reason: 'system_config',
+    turnId: 'turn-other', threadId: 'thread-2'
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(durable.listApprovals({ status: 'pending', limit: 10 }).length, 1, 'outra thread ainda pede aprovação')
+  const pending = durable.listApprovals({ status: 'pending', limit: 1 })[0]
+  queue.resolve(pending.id, false)
+  assert.equal(await other, false)
+  await durable.close()
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})

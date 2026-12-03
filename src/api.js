@@ -257,6 +257,9 @@ export class BotsApi {
           }) ?? []
         })
       }
+      if (req.method === 'GET' && pathname === '/bots-api/approval-grants') {
+        return sendJson(res, 200, { ok: true, grants: this.durable?.listApprovalGrants({ limit: 200 }) ?? [] })
+      }
       if (req.method === 'GET' && pathname === '/bots-api/runtime') {
         const full = url.searchParams.get('full') === '1'
         const summarize = (turn) => full ? turn : ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })
@@ -265,6 +268,7 @@ export class BotsApi {
           turns: (this.durable?.listTurns({ limit: 100 }) ?? []).map(summarize),
           jobs: this.durable?.listJobs({ limit: 100 }) ?? [],
           approvals: this.durable?.listApprovals({ limit: 100 }) ?? [],
+          approvalGrants: this.durable?.listApprovalGrants({ limit: 100 }) ?? [],
           events: this.durable?.listEvents({ limit: 100 }) ?? [],
           queues: this.runner.queues ? [...this.runner.queues].map(([botId, queue]) => ({ botId, size: queue.length })) : []
         })
@@ -290,6 +294,12 @@ export class BotsApi {
       }
       if (req.method === 'GET' && pathname.startsWith('/bots-api/uploads/')) {
         return this.handleUpload(pathname.slice('/bots-api/uploads/'.length), res, new URL(req.url, 'http://x').searchParams.get('download') === '1')
+      }
+      const capabilitiesMatch = /^\/bots-api\/bots\/([^/]+)\/capabilities$/u.exec(pathname)
+      if (req.method === 'GET' && capabilitiesMatch) {
+        const bot = this.store.getBot(capabilitiesMatch[1])
+        if (!bot) return sendJson(res, 404, { ok: false, error: 'bot não encontrado' })
+        return sendJson(res, 200, { ok: true, capabilities: this.runner.capabilities(bot) })
       }
       const memoryMatch = /^\/bots-api\/bots\/([^/]+)\/memories$/u.exec(pathname)
       if (req.method === 'GET' && memoryMatch) {
@@ -443,6 +453,7 @@ export class BotsApi {
       lock: this.desktop.state(),
       kill: this.runner.killSwitch,
       approvals: this.confirmations.list(),
+      approvalGrants: this.durable?.listApprovalGrants({ limit: 100 }) ?? [],
       audit: this.store.state.audit.slice(-120).reverse(),
       actions: this.store.state.actions.slice(-80).reverse(),
       routines: this.store.listRoutines(),
@@ -454,6 +465,7 @@ export class BotsApi {
         turns: (this.durable?.listTurns({ limit: 50 }) ?? []).map((turn) => ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })),
         jobs: this.runner.listJobs({ limit: 50 }),
         approvals: this.durable?.listApprovals({ limit: 50 }) ?? [],
+        approvalGrants: this.durable?.listApprovalGrants({ limit: 50 }) ?? [],
         metrics: this.runner.metricsSnapshot()
       }
     }
@@ -1117,8 +1129,9 @@ Responda à mensagem mais recente do humano com naturalidade e personalidade. Us
 
   approve(id, body, res) {
     const approved = Boolean(body.approve)
-    const ok = this.confirmations.resolve(id, approved)
-    return sendJson(res, ok ? 200 : 404, { ok })
+    const scope = body?.scope === 'thread' ? 'thread' : 'call'
+    const ok = this.confirmations.resolve(id, approved, '', { scope })
+    return sendJson(res, ok ? 200 : 404, { ok, scope: approved ? scope : 'call' })
   }
 
   async desktopStart(res) {

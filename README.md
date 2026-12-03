@@ -102,6 +102,7 @@ O relatório de entrega, evidências e limitações está em
 - **Aprovações inline no chat** com botões Aprovar/Negar; resposta do bot sem scroll interno;
 - **status ao vivo** no indicador de digitação: entendendo pedido, executando comando, processando resultado, usando desktop, com tempo decorrido — sem gastar tokens;
 - **níveis de permissão por bot** no menu **+ → Permissões**: somente leitura, leitura/escrita ou root com validação de senha sudo. Root desativa aprovações; leitura/escrita sempre pedem aprovação para ações de risco. A checagem é por ferramenta, não é sandbox de kernel; root permite `sudo` e deve ser usado com cuidado.
+- **delegação de aprovação por thread**: ao aprovar, o humano pode limitar ao chamado (`scope: "call"`, padrão) ou liberar o mesmo ferramenta+risco para os descendentes daquela thread (`scope: "thread"`, válido por 24 h). A concessão é auditada e nunca é criada por um bot.
 
 ## Migração para 1.8.x
 

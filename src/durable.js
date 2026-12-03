@@ -7,7 +7,7 @@ const MAX_MESSAGES = 80
 const MAX_TEXT = 12000
 
 function emptyState() {
-  return { version: VERSION, updatedAt: now(), turns: {}, jobs: {}, approvals: {}, events: [] }
+  return { version: VERSION, updatedAt: now(), turns: {}, jobs: {}, approvals: {}, approvalGrants: [], events: [] }
 }
 
 function clean(value) {
@@ -62,6 +62,7 @@ export class DurableRuntime {
         turns: stored.turns ?? {},
         jobs: stored.jobs ?? {},
         approvals: stored.approvals ?? {},
+        approvalGrants: Array.isArray(stored.approvalGrants) ? stored.approvalGrants : [],
         events: Array.isArray(stored.events) ? stored.events : []
       }
     }
@@ -298,7 +299,7 @@ export class DurableRuntime {
     return jobs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
   }
 
-  createApproval({ id, botId, groupId, tool, args, reason, turnId = null, toolCallId = null, timeoutMs = 300000 }) {
+  createApproval({ id, botId, groupId, tool, args, reason, turnId = null, toolCallId = null, threadId = null, parentTurnId = null, timeoutMs = 300000 }) {
     const approval = {
       id,
       botId,
@@ -308,6 +309,8 @@ export class DurableRuntime {
       reason,
       turnId,
       toolCallId,
+      threadId,
+      parentTurnId,
       status: 'pending',
       createdAt: now(),
       expiresAt: now() + Math.max(1000, Number(timeoutMs) || 300000),
@@ -335,6 +338,50 @@ export class DurableRuntime {
     let approvals = Object.values(this.state.approvals)
     if (status) approvals = approvals.filter((approval) => approval.status === status)
     return approvals.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
+  }
+
+  addApprovalGrant({ threadId, tool, reason, createdBy = 'human', expiresAt = null }) {
+    if (!threadId || !tool || !reason) return null
+    const existing = this.findApprovalGrant({ threadId, tool, reason })
+    if (existing) return existing
+    const grant = {
+      id: uid('grant'),
+      threadId,
+      tool,
+      reason,
+      createdBy,
+      createdAt: now(),
+      expiresAt: expiresAt ?? (now() + 24 * 60 * 60 * 1000)
+    }
+    if (!Array.isArray(this.state.approvalGrants)) this.state.approvalGrants = []
+    this.state.approvalGrants.push(grant)
+    this.state.approvalGrants = this.state.approvalGrants.filter((item) => !item.expiresAt || item.expiresAt > now()).slice(-500)
+    this.scheduleSave()
+    return grant
+  }
+
+  findApprovalGrant({ threadId, tool, reason }) {
+    if (!threadId || !tool || !reason) return null
+    return (this.state.approvalGrants ?? []).find((grant) => grant.threadId === threadId
+      && grant.tool === tool
+      && grant.reason === reason
+      && (!grant.expiresAt || grant.expiresAt > now())) ?? null
+  }
+
+  listApprovalGrants({ threadId = null, limit = 100 } = {}) {
+    return (this.state.approvalGrants ?? [])
+      .filter((grant) => !threadId || grant.threadId === threadId)
+      .filter((grant) => !grant.expiresAt || grant.expiresAt > now())
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+      .slice(0, limit)
+  }
+
+  revokeApprovalGrant(id) {
+    const before = this.state.approvalGrants?.length ?? 0
+    this.state.approvalGrants = (this.state.approvalGrants ?? []).filter((grant) => grant.id !== id)
+    const removed = this.state.approvalGrants.length !== before
+    if (removed) this.scheduleSave()
+    return removed
   }
 
   recoverableTurns() {
