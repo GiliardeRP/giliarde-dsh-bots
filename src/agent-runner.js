@@ -209,6 +209,7 @@ export class BotRunner {
     const task = turn.jobId ? this.runtimeDb.getContext('task', turn.jobId) : null
     const artifacts = this.runtimeDb.listArtifacts({ threadId: turn.threadId, limit: 6 })
     const parts = []
+    if (thread?.summary) parts.push(`Resumo compactado desta thread:\n${truncate(thread.summary, 1800)}`)
     if (thread?.turns?.length) {
       const recent = thread.turns.slice(-4).map((item) => `- ${item.kind} [${item.turnId}]: ${truncate(item.text ?? '', 320) || '(sem texto)'}`)
       parts.push(`Últimos passos desta thread (${turn.threadId}):\n${recent.join('\n')}`)
@@ -233,10 +234,19 @@ export class BotRunner {
         artifact: completed.artifact ?? null,
         at: now()
       }
-      const turns = [...(Array.isArray(current.turns) ? current.turns.filter((item) => item.turnId !== turn.id) : []), entry].slice(-8)
+      const allTurns = [...(Array.isArray(current.turns) ? current.turns.filter((item) => item.turnId !== turn.id) : []), entry]
+      const turns = allTurns.slice(-8)
+      const dropped = allTurns.slice(0, Math.max(0, allTurns.length - turns.length))
+      let summary = String(current.summary ?? '')
+      if (dropped.length > 0) {
+        const addition = dropped.map((item) => `${item.kind}: ${truncate(item.text ?? '', 180)}`).join(' | ')
+        const combined = [summary, addition].filter(Boolean).join(' | ')
+        summary = combined.length > 2400 ? `…${combined.slice(-2380)}` : combined
+      }
       this.runtimeDb.setContext('thread', turn.threadId, {
         ...current,
         threadId: turn.threadId,
+        summary,
         lastTurnId: turn.id,
         lastText: entry.text,
         turns

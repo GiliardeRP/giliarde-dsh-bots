@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { truncate } from './util.js'
 import { chatKeyForBot, defaultMessage } from './store.js'
+import { atomicWriteFile, withFileLock, withFileLocks } from './file-locks.js'
 
 function run(command, args, options = {}) {
   return new Promise((resolve) => {
@@ -186,6 +187,43 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
   })
 
   tools.push({
+    name: 'read_many',
+    description: 'Lê vários arquivos de texto em UMA chamada, com cabeçalho por arquivo, offset/limit por arquivo e teto total. Prefira esta ferramenta a várias chamadas de read.',
+    parameters: obj({
+      paths: { type: 'array', items: { type: 'string' } },
+      offset: { type: 'number' },
+      limit: { type: 'number' },
+      maxChars: { type: 'number' }
+    }, ['paths']),
+    output: textOutput(),
+    async execute(args) {
+      const paths = Array.isArray(args.paths) ? args.paths.slice(0, 20) : []
+      if (paths.length === 0) throw new Error('informe paths')
+      const offset = Math.max(1, Number(args.offset) || 1)
+      const limit = Math.min(2000, Math.max(1, Number(args.limit) || 400))
+      const maxChars = Math.max(1000, Math.min(200000, Number(args.maxChars) || 80000))
+      const parts = []
+      let used = 0
+      for (const rawPath of paths) {
+        const file = resolvePath(bot, workspace, String(rawPath))
+        const header = `\n===== ${rawPath} (${file}) =====\n`
+        if (used + header.length >= maxChars) { parts.push(`\n===== ${rawPath} =====\n(omitido: teto de ${maxChars} caracteres)`); break }
+        try {
+          const raw = await fs.readFile(file, 'utf8')
+          const lines = raw.split('\n')
+          const selected = lines.slice(offset - 1, offset - 1 + limit).join('\n')
+          const body = selected.length > maxChars - used - header.length ? selected.slice(0, maxChars - used - header.length) : selected
+          parts.push(header + body)
+          used += header.length + body.length
+        } catch (error) {
+          parts.push(`${header}(erro: ${error instanceof Error ? error.message : String(error)})`)
+        }
+      }
+      return { text: parts.join('\n') }
+    }
+  })
+
+  tools.push({
     name: 'write',
     description: 'Write (create or overwrite) a UTF-8 text file in the bot workspace or an absolute path. Creates parent directories.',
     parameters: obj({
@@ -195,9 +233,8 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     output: textOutput(),
     async execute(args, exec) {
       const file = resolvePath(bot, workspace, args.path)
-      await fs.mkdir(path.dirname(file), { recursive: true })
       const content = String(args.content ?? '')
-      await fs.writeFile(file, content, 'utf8')
+      await withFileLock(file, () => atomicWriteFile(file, content), { timeoutMs: Number(config?.fileLockTimeoutMs) || 120000 })
       return { text: `Escrito: ${path.relative(workspace, file) || file}\nbytes: ${Buffer.byteLength(content)}\nsha1: ${digest(Buffer.from(content))}` }
     }
   })
@@ -215,18 +252,20 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     output: textOutput(),
     async execute(args, exec) {
       const file = resolvePath(bot, workspace, args.path ?? args.arquivo)
-      const raw = await fs.readFile(file, 'utf8')
-      const oldText = String(args.ancora ?? args.oldText ?? '')
-      if (!oldText) throw new Error('âncora vazia')
-      const index = raw.indexOf(oldText)
-      if (index < 0) throw new Error('âncora não encontrada no arquivo')
-      if (raw.indexOf(oldText, index + oldText.length) >= 0) throw new Error('âncora aparece mais de uma vez; seja mais específico')
-      const replacement = String(args.substituicao ?? args.newText ?? '')
-      const next = raw.slice(0, index) + replacement + raw.slice(index + oldText.length)
-      const oldLines = raw.split('\n').length
-      const newLines = next.split('\n').length
-      await fs.writeFile(file, next, 'utf8')
-      return { text: `Editado: ${path.relative(workspace, file) || file}\nlinhas: ${oldLines} -> ${newLines}\nbytes: ${Buffer.byteLength(raw)} -> ${Buffer.byteLength(next)}\nsha1: ${digest(Buffer.from(next))}` }
+      return withFileLock(file, async () => {
+        const raw = await fs.readFile(file, 'utf8')
+        const oldText = String(args.ancora ?? args.oldText ?? '')
+        if (!oldText) throw new Error('âncora vazia')
+        const index = raw.indexOf(oldText)
+        if (index < 0) throw new Error('âncora não encontrada no arquivo')
+        if (raw.indexOf(oldText, index + oldText.length) >= 0) throw new Error('âncora aparece mais de uma vez; seja mais específico')
+        const replacement = String(args.substituicao ?? args.newText ?? '')
+        const next = raw.slice(0, index) + replacement + raw.slice(index + oldText.length)
+        const oldLines = raw.split('\n').length
+        const newLines = next.split('\n').length
+        await atomicWriteFile(file, next)
+        return { text: `Editado: ${path.relative(workspace, file) || file}\nlinhas: ${oldLines} -> ${newLines}\nbytes: ${Buffer.byteLength(raw)} -> ${Buffer.byteLength(next)}\nsha1: ${digest(Buffer.from(next))}` }
+      }, { timeoutMs: Number(config?.fileLockTimeoutMs) || 120000 })
     }
   })
 
@@ -383,37 +422,40 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
 
   tools.push({
     name: 'write_many',
-    description: 'Grava vários arquivos em UMA chamada, de forma atômica e validada por arquivo (.js/.mjs/.cjs, .py, .json). Use quando o conteúdo é realmente novo e único; falha parcial é reportada arquivo por arquivo. Não ecoa conteúdo.',
+    description: 'Grava vários arquivos em UMA chamada, com lock por arquivo, rename atômico e validação por arquivo (.js/.mjs/.cjs, .py, .json). Use quando o conteúdo é realmente novo e único; falha parcial é reportada arquivo por arquivo. Não ecoa conteúdo.',
     parameters: obj({ files: { type: 'object', additionalProperties: { type: 'string' } } }, ['files']),
     output: textOutput(),
     async execute(args, exec) {
       const entries = Object.entries(args.files ?? {})
       if (entries.length === 0) throw new Error('nenhum arquivo')
       if (entries.length > 100) throw new Error('máximo de 100 arquivos por chamada')
-      const prepared = []
-      const errors = []
-      for (const [rawPath, rawContent] of entries) {
-        const target = resolvePath(bot, workspace, rawPath)
-        const content = String(rawContent ?? '')
-        if (Buffer.byteLength(content) > 2 * 1024 * 1024) { errors.push(`${rawPath}: maior que 2 MB`); continue }
-        const parent = path.dirname(target)
-        await fs.mkdir(parent, { recursive: true })
-        const temp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
-        await fs.writeFile(temp, content, 'utf8')
-        const syntax = await syntaxCheck(path.extname(target).toLowerCase(), temp)
-        if (syntax) { errors.push(`${rawPath}: ${syntax}`); await fs.rm(temp, { force: true }).catch(() => {}); continue }
-        prepared.push({ target, temp, content, name: rawPath })
-      }
-      if (errors.length > 0) {
-        for (const item of prepared) await fs.rm(item.temp, { force: true }).catch(() => {})
-        return { text: `Falha de validação; nada foi gravado.\n${errors.join('\n')}` }
-      }
-      const done = []
-      for (const item of prepared) {
-        await fs.rename(item.temp, item.target)
-        done.push(`${item.name} (${Buffer.byteLength(item.content)} B, sha1 ${digest(Buffer.from(item.content))})`)
-      }
-      return { text: `Gravados ${done.length} arquivo(s) atomicamente:\n${done.join('\n')}` }
+      const targets = entries.map(([rawPath]) => resolvePath(bot, workspace, rawPath))
+      return withFileLocks(targets, async () => {
+        const prepared = []
+        const errors = []
+        for (const [rawPath, rawContent] of entries) {
+          const target = resolvePath(bot, workspace, rawPath)
+          const content = String(rawContent ?? '')
+          if (Buffer.byteLength(content) > 2 * 1024 * 1024) { errors.push(`${rawPath}: maior que 2 MB`); continue }
+          const parent = path.dirname(target)
+          await fs.mkdir(parent, { recursive: true })
+          const temp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+          await fs.writeFile(temp, content, 'utf8')
+          const syntax = await syntaxCheck(path.extname(target).toLowerCase(), temp)
+          if (syntax) { errors.push(`${rawPath}: ${syntax}`); await fs.rm(temp, { force: true }).catch(() => {}); continue }
+          prepared.push({ target, temp, content, name: rawPath })
+        }
+        if (errors.length > 0) {
+          for (const item of prepared) await fs.rm(item.temp, { force: true }).catch(() => {})
+          return { text: `Falha de validação; nada foi gravado.\n${errors.join('\n')}` }
+        }
+        const done = []
+        for (const item of prepared) {
+          await fs.rename(item.temp, item.target)
+          done.push(`${item.name} (${Buffer.byteLength(item.content)} B, sha1 ${digest(Buffer.from(item.content))})`)
+        }
+        return { text: `Gravados ${done.length} arquivo(s) atomicamente:\n${done.join('\n')}` }
+      }, { timeoutMs: Number(config?.fileLockTimeoutMs) || 120000 })
     }
   })
 
@@ -532,8 +574,8 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     }
   })
 
-  const replaySafe = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'wait_bot_job', 'computer_screenshot', 'computer_windows'])
-  const levelByTool = { run_script: 0, edit: 1, write_many: 2, write: 3 }
+  const replaySafe = new Set(['read', 'read_many', 'glob', 'grep', 'web_search', 'web_fetch', 'list_bots', 'get_bot_job', 'wait_bot_job', 'computer_screenshot', 'computer_windows'])
+  const levelByTool = { read_many: 0, run_script: 0, edit: 1, write_many: 2, write: 3 }
   for (const tool of tools) {
     tool.replaySafe = replaySafe.has(tool.name)
     tool.uiSilent = ['status_update', 'chat_reply'].includes(tool.name)

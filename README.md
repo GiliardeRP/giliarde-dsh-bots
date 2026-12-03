@@ -23,7 +23,9 @@ O relatório de entrega, evidências e limitações está em
 ## Novidades 1.9.2
 
 - **run_script**: gera/edita vários arquivos em uma chamada, com saída enxuta e lista de alterações;
+- **read_many**: lê até 20 arquivos em uma única chamada, com offset/limit e teto de caracteres;
 - **write_many**: grava até 100 arquivos atomicamente, com validação de sintaxe por arquivo;
+- **locks de arquivo**: escrita/edição usam lock justo por caminho e rename atômico, sem arquivos temporários órfãos;
 - **edit ancorado**: âncora única e retorno só com diffstat/hash;
 - **paralelismo de leitura**: tool calls replay-safe independentes rodam em paralelo;
 - **soft cap de 12 turnos** e `metricas.jsonl` por execução;
@@ -156,7 +158,8 @@ Limites efetivos:
 - interbot aguardando: `interbotTimeoutMs`;
 - fila por bot: `maxQueuedTurnsPerBot` (padrão 50);
 - concorrência por bot: `maxConcurrentTurnsPerBot` (padrão 1; use 2+ para rodar turnos do mesmo agente em paralelo);
-- lock do desktop: `lockWaitTimeoutMs`.
+- lock do desktop: `lockWaitTimeoutMs`;
+- lock de arquivo: `fileLockTimeoutMs` (padrão 120 s).
 
 Testes isolados:
 
