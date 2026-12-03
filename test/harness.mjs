@@ -5,7 +5,7 @@ import { BotsStore, defaultBot } from '../src/store.js'
 import { DurableRuntime } from '../src/durable.js'
 import { BotRunner } from '../src/agent-runner.js'
 
-export async function makeHarness() {
+export async function makeHarness({ config = {} } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-v2-'))
   const store = new BotsStore(root)
   await store.load()
@@ -31,6 +31,6 @@ export async function makeHarness() {
     await store.save?.()
     return bot
   }
-  const runner = new BotRunner({ ctx, store, desktop: null, bus: { broadcast() {} }, config: { turnSoftCap: 12, interbotDepth: 8 }, confirmations: { request: async () => true, list: () => [], denyAll() {} }, durable, logger: null })
+  const runner = new BotRunner({ ctx, store, desktop: null, bus: { broadcast() {} }, config: { turnSoftCap: 12, interbotDepth: 8, ...config }, confirmations: { request: async () => true, list: () => [], denyAll() {} }, durable, logger: null })
   return { root, store, durable, runner, ctx, calls, responses, addBot, cleanup: async () => { await durable.close(); await fs.rm(root, { recursive: true, force: true }) } }
 }

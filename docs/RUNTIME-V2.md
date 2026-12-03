@@ -6,11 +6,9 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 - Etapa 0 (`v2.0.0`): harness mock, instrumentação, testes de baseline.
 - Etapa 1 (`v2.1.0`): JobRegistry, máquina de estados, idempotência, resolução canônica, validação de conclusão/artefatos, migração de jobs legados.
 - Etapa 2 (`v2.2.0`): inbox/outbox SQLite (`node:sqlite`, WAL), dedupe, ACK, retry/backoff, wake, transação atômica job+outbox.
-- Etapa 3 (em andamento): mailbox SQLite com sequência/claim atômico, classificador determinístico e roteamento de status/steer/cancel no `sendDirect`.
+- Etapa 3 (`v2.3.0`): mailbox SQLite vira a entrada durável de todo `runTurn` (sequência, claim atômico, ciclo de vida, cancelamento e recuperação); scheduler concorrente por agente via `maxConcurrentTurnsPerBot` (padrão 1); steer persistido por execução com estados `pending`/`applied` e confirmação no chat.
 
 ## Pendente
-- Scheduler concorrente por agente; mailbox como entrada única.
-- Steer persistido por execução e confirmação de aplicação.
 - Contexto por tarefa/escopo de memória.
 - Capabilities compatíveis com `read/write/root`.
 - SSE com IDs/replay.
@@ -19,5 +17,8 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 
 ## Decisões
 - SQLite via `node:sqlite`; `engines.node >=22.5.0`.
+- A concorrência por agente é opt-in (padrão 1) para preservar o comportamento existente; cada turno continua com seu próprio controller, checkpoint e linha de mailbox.
+- Cancelar um turno marca a linha do mailbox como `cancelled`; concluir um turno nunca sobrescreve esse estado.
+- A lane de conversa durante tarefa não cria turno nem mailbox; ela apenas responde e registra a orientação no turno ativo.
 - Prompts, dados e configurações dos agentes não são alterados.
 - JSONL legado permanece como espelho de compatibilidade durante a migração.

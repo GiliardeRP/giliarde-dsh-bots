@@ -791,8 +791,8 @@ export class BotsApi {
       return sendJson(res, 200, { ok: true, message: human, cancelled: true })
     }
     if (intent.kind === 'steer' && this.runner.controllers?.has(bot.id)) {
-      const active = this.runner.activeRuns?.get(bot.id)?.run
-      if (active) { this.runner.durable?.addGuidance(active.id, text); return sendJson(res, 200, { ok: true, message: human, guidance: true }) }
+      const guidance = this.runner.steerExecution(bot.id, text)
+      if (guidance) return sendJson(res, 200, { ok: true, message: human, guidance: true, executionId: guidance.executionId, guidanceId: guidance.id })
     }
     if (intent.kind === 'status' && (this.runner.controllers?.has(bot.id) || (this.runner.queues?.get(bot.id)?.length ?? 0) > 0)) {
       const report = this.store.addMessage(defaultMessage({

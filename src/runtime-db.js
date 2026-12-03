@@ -18,6 +18,19 @@ export class RuntimeDb {
       CREATE INDEX IF NOT EXISTS idx_mailbox_pending ON mailbox(bot_id,status,seq);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, entity_id TEXT, payload TEXT, created_at INTEGER NOT NULL);
     `)
+    // Migração aditiva: bancos da etapa 2 já têm a tabela mailbox sem as
+    // colunas de ciclo de vida. ALTER TABLE preserva os dados existentes.
+    this.ensureColumn('mailbox', 'ref_id', 'TEXT')
+    this.ensureColumn('mailbox', 'attempts', 'INTEGER NOT NULL DEFAULT 0')
+    this.ensureColumn('mailbox', 'next_attempt_at', 'INTEGER')
+    this.ensureColumn('mailbox', 'last_error', 'TEXT')
+    this.ensureColumn('mailbox', 'updated_at', 'INTEGER')
+    this.ensureColumn('mailbox', 'completed_at', 'INTEGER')
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_mailbox_ref ON mailbox(ref_id,status);')
+  }
+  ensureColumn(table, column, definition) {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name)
+    if (!columns.includes(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
   }
   transaction(fn) {
     this.db.exec('BEGIN IMMEDIATE')
@@ -69,17 +82,51 @@ export class RuntimeDb {
   outboxPending() { return this.pendingOutbox() }
   outboxDelivered(id) { this.markOutboxDelivered(id); return true }
   markOutboxDelivered(id) { this.db.prepare("UPDATE outbox SET status='delivered' WHERE id=?").run(id) }
-  enqueueMailbox({ id = `msg_${randomUUID()}`, botId, kind = 'conversation', payload = {} }) {
-    this.db.prepare("INSERT INTO mailbox(id,bot_id,kind,payload,status,created_at) VALUES(?,?,?,?, 'pending', ?)").run(id, botId, kind, JSON.stringify(payload), Date.now())
+  enqueueMailbox({ id = `msg_${randomUUID()}`, botId, kind = 'conversation', refId = null, payload = {} }) {
+    const now = Date.now()
+    this.db.prepare("INSERT INTO mailbox(id,bot_id,kind,ref_id,payload,status,attempts,created_at,updated_at) VALUES(?,?,?,?,?, 'pending', 0, ?, ?)").run(id, botId, kind, refId, JSON.stringify(payload), now, now)
     return this.db.prepare('SELECT * FROM mailbox WHERE id=?').get(id)
   }
-  pendingMailbox(botId) { return this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND status='pending' ORDER BY seq").all(botId).map((r) => ({ ...r, payload: JSON.parse(r.payload) })) }
-  claimMailbox(botId, limit = 1) {
+  pendingMailbox(botId, kind = null) {
+    const rows = kind
+      ? this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND kind=? AND status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY seq").all(botId, kind, Date.now())
+      : this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY seq").all(botId, Date.now())
+    return rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) }))
+  }
+  claimMailbox(botId, limit = 1, kind = null) {
+    const now = Date.now()
     return this.transaction(() => {
-      const rows = this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND status='pending' ORDER BY seq LIMIT ?").all(botId, limit)
-      for (const row of rows) this.db.prepare("UPDATE mailbox SET status='running' WHERE seq=?").run(row.seq)
+      const rows = kind
+        ? this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND kind=? AND status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY seq LIMIT ?").all(botId, kind, now, limit)
+        : this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY seq LIMIT ?").all(botId, now, limit)
+      for (const row of rows) this.db.prepare("UPDATE mailbox SET status='running', updated_at=? WHERE seq=?").run(now, row.seq)
       return rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) }))
     })
+  }
+  completeMailbox(id, result = null) {
+    const now = Date.now()
+    this.db.prepare("UPDATE mailbox SET status='completed', completed_at=?, updated_at=? WHERE id=? AND status IN ('pending','running')").run(now, now, id)
+    if (result !== null) this.event('mailbox.completed', id, { result })
+  }
+  failMailbox(id, error = 'falha', delayMs = 1000) {
+    const next = Date.now() + Math.max(0, delayMs)
+    this.db.prepare("UPDATE mailbox SET status='pending', attempts=attempts+1, next_attempt_at=?, last_error=?, updated_at=? WHERE id=?").run(next, String(error).slice(0, 1000), Date.now(), id)
+  }
+  cancelMailbox(refId, reason = 'cancelado') {
+    this.db.prepare("UPDATE mailbox SET status='cancelled', last_error=?, updated_at=? WHERE ref_id=? AND status IN ('pending','running')").run(String(reason).slice(0, 1000), Date.now(), refId)
+  }
+  resetRunningMailbox() { this.db.prepare("UPDATE mailbox SET status='pending', next_attempt_at=NULL, updated_at=? WHERE status='running'").run(Date.now()) }
+  // No boot, os turnos pendentes são reconstruídos a partir do journal.
+  // Limpar as linhas de scheduler evita executar o mesmo turno duas vezes.
+  resetTurnMailbox() { this.db.prepare("DELETE FROM mailbox WHERE kind='turn' AND status IN ('pending','running')").run() }
+  getMailbox(id) { const row = this.db.prepare('SELECT * FROM mailbox WHERE id=?').get(id); return row ? { ...row, payload: JSON.parse(row.payload) } : null }
+  listMailbox({ botId = null, status = null, limit = 200 } = {}) {
+    let sql = 'SELECT * FROM mailbox WHERE 1=1'
+    const params = []
+    if (botId) { sql += ' AND bot_id=?'; params.push(botId) }
+    if (status) { sql += ' AND status=?'; params.push(status) }
+    sql += ' ORDER BY seq DESC LIMIT ?'; params.push(Math.max(1, Math.min(2000, Number(limit) || 200)))
+    return this.db.prepare(sql).all(...params).map((r) => ({ ...r, payload: JSON.parse(r.payload) }))
   }
   event(type, entityId, payload) { this.db.prepare('INSERT INTO events(type,entity_id,payload,created_at) VALUES(?,?,?,?)').run(type, entityId, JSON.stringify(payload ?? {}), Date.now()) }
   close() { try { this.db.close() } catch {} }

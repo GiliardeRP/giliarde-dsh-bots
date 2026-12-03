@@ -52,6 +52,8 @@ export class BotRunner {
     this.queues = new Map()
     this.draining = new Set()
     this.activeRuns = new Map()
+    this.activeTurns = new Map()
+    this.turnControllers = new Map()
     this.turnPromises = new Set()
     this.cancelRequests = new Map()
     this.jobPromises = new Map()
@@ -94,15 +96,17 @@ export class BotRunner {
   }
 
   checkStuckTurns() {
-    for (const [botId, controller] of this.controllers) {
-      const bot = this.store.getBot(botId)
-      const limit = Math.max(10000, Math.min(1800000, Number(bot?.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS)) + 30000
-      const started = this.turnStartedAt.get(botId)
+    for (const [turnId, controller] of this.turnControllers) {
+      const turn = this.durable?.getTurn(turnId)
+      const bot = turn ? this.store.getBot(turn.botId) : null
+      if (!turn || !bot) continue
+      const limit = Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS)) + 30000
+      const started = this.turnStartedAt.get(turnId)
       if (!started || controller.signal.aborted) continue
       if (now() - started <= limit) continue
       try { controller.abort(new Error('turno travado; abortado pelo watchdog')) } catch {}
-      this.setStatus(botId, 'error', { error: 'turno travado; abortado pelo watchdog', task: '' })
-      this.releaseComputer(botId, 'watchdog').catch(() => {})
+      this.setStatus(bot.id, 'error', { error: 'turno travado; abortado pelo watchdog', task: '' })
+      if (this.activeCount(bot.id) <= 1) this.releaseComputer(bot.id, 'watchdog').catch(() => {})
     }
   }
 
@@ -386,53 +390,98 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       const queue = this.queues.get(bot.id) ?? []
       queue.push(item)
       this.queues.set(bot.id, queue)
-      this.drainQueue(bot.id)
+      this.runtimeDb.enqueueMailbox({ botId: bot.id, kind: 'turn', refId: run.id, payload: { turnId: run.id, kind, parentTurnId } })
+      this.pumpQueue(bot.id)
     })
     this.turnPromises.add(promise)
     void promise.finally(() => this.turnPromises.delete(promise)).catch(() => {})
     return promise
   }
 
-  async drainQueue(botId) {
-    if (this.draining.has(botId)) return
-    this.draining.add(botId)
+  activeCount(botId) {
+    let count = 0
+    for (const item of this.activeTurns.values()) if (item.botId === botId) count += 1
+    return count
+  }
+
+  maxConcurrent(botId) {
+    const configured = Number(this.config.maxConcurrentTurnsPerBot)
+    return Math.max(1, Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1)
+  }
+
+  // O mailbox durável é a entrada única do scheduler: cada runTurn grava uma
+  // linha 'turn' e só executa depois de um claim atômico. Assim a ordem e a
+  // concorrência sobrevivem a reinícios sem depender de filas em memória.
+  pumpQueue(botId) {
+    if (this.mailboxPumping?.has(botId)) return
+    if (!this.mailboxPumping) this.mailboxPumping = new Set()
+    this.mailboxPumping.add(botId)
     try {
       while (true) {
-        const queue = this.queues.get(botId) ?? []
-        if (queue.length === 0) break
-        const item = queue.shift()
-        if (!item) continue
-        const { bot, run, options, resolve, reject } = item
-        const durableRun = this.durable?.getTurn(run.id)
-        if (!durableRun) {
-          reject(new Error('execução não encontrada no journal'))
-          continue
-        }
-        if (durableRun.status === 'cancelled') {
-          reject(Object.assign(new Error(durableRun.cancelReason || 'cancelado'), { code: 'CANCELLED' }))
-          continue
-        }
-        this.activeRuns.set(botId, { ...item, run: durableRun })
-        try {
-          const result = await this.runTurnInternal(bot, options, durableRun)
-          this.completedTurns += 1
-          resolve(result)
-        } catch (error) {
-          const current = this.durable?.getTurn(durableRun.id)
-          if (current && ['queued', 'running'].includes(current.status)) {
-            const message = error instanceof Error ? error.message : String(error)
-            this.durable.updateTurn(durableRun.id, { status: 'failed', error: message, endedAt: now() })
+        const slots = this.maxConcurrent(botId) - this.activeCount(botId)
+        if (slots <= 0) break
+        const claims = this.runtimeDb.claimMailbox(botId, slots, 'turn')
+        if (!claims.length) break
+        for (const claim of claims) {
+          const queue = this.queues.get(botId) ?? []
+          const index = queue.findIndex((item) => item.run?.id === claim.ref_id)
+          if (index < 0) {
+            this.runtimeDb.completeMailbox(claim.id)
+            continue
           }
-          this.failedTurns += 1
-          reject(error)
-        } finally {
-          this.activeRuns.delete(botId)
+          const [item] = queue.splice(index, 1)
+          this.queues.set(botId, queue)
+          this.startQueueItem(botId, item, claim)
         }
       }
     } finally {
-      this.draining.delete(botId)
-      if ((this.queues.get(botId) ?? []).length > 0) queueMicrotask(() => this.drainQueue(botId))
+      this.mailboxPumping.delete(botId)
     }
+  }
+
+  startQueueItem(botId, item, claim) {
+    this.activeTurns.set(item.run.id, { ...item, botId, mailboxId: claim.id })
+    this.activeRuns.set(botId, { ...item, botId })
+    void this.executeQueueItem(botId, item, claim)
+  }
+
+  async executeQueueItem(botId, item, claim) {
+    const { bot, run, options, resolve, reject } = item
+    const durableRun = this.durable?.getTurn(run.id)
+    if (!durableRun) {
+      this.runtimeDb.completeMailbox(claim.id)
+      reject(new Error('execução não encontrada no journal'))
+    } else if (durableRun.status === 'cancelled') {
+      this.runtimeDb.completeMailbox(claim.id)
+      reject(Object.assign(new Error(durableRun.cancelReason || 'cancelado'), { code: 'CANCELLED' }))
+    } else {
+      try {
+        const result = await this.runTurnInternal(bot, options, durableRun)
+        this.completedTurns += 1
+        resolve(result)
+      } catch (error) {
+        const current = this.durable?.getTurn(durableRun.id)
+        if (current && ['queued', 'running'].includes(current.status)) {
+          const message = error instanceof Error ? error.message : String(error)
+          this.durable.updateTurn(durableRun.id, { status: 'failed', error: message, endedAt: now() })
+        }
+        this.failedTurns += 1
+        reject(error)
+      }
+    }
+    this.runtimeDb.completeMailbox(claim.id)
+    this.activeTurns.delete(run.id)
+    if (this.activeRuns.get(botId)?.run?.id === run.id) {
+      const next = [...this.activeTurns.values()].find((entry) => entry.botId === botId)
+      if (next) this.activeRuns.set(botId, next)
+      else this.activeRuns.delete(botId)
+    }
+    if (this.activeCount(botId) === 0) await this.releaseComputer(botId, 'fim do turno')
+    this.pumpQueue(botId)
+  }
+
+  async drainQueue(botId) {
+    this.pumpQueue(botId)
   }
 
   async resumeTurn(turnId, { force = false } = {}) {
@@ -501,6 +550,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
 
   async recover() {
     if (!this.durable) return 0
+    this.runtimeDb.resetTurnMailbox()
     const turns = this.durable.recoverableTurns()
     let count = 0
     for (const turn of turns) {
@@ -708,8 +758,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const deadlineAt = Number(turn.deadlineAt) || (now() + timeoutMs)
     const controller = new AbortController()
     this.controllers.set(bot.id, controller)
+    this.turnControllers.set(turn.id, controller)
     this.stoppedTurns.delete(bot.id)
-    this.turnStartedAt.set(bot.id, now())
+    this.turnStartedAt.set(turn.id, now())
     this.durable?.updateTurn(turn.id, { status: 'running', startedAt: turn.startedAt ?? now(), deadlineAt })
     this.activity(turn, { phase: 'thinking', label: 'Entendendo o pedido', detail: null, tool: null })
     this.recordEvent('turn.started', { turnId: turn.id, jobId: turn.jobId, data: { resume: Boolean(checkpoint), forceResume } })
@@ -817,6 +868,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
             content: [{ type: 'text', text: `NOVA ORIENTAÇÃO DO HUMANO DURANTE A EXECUÇÃO (incorpore sem reiniciar o trabalho):\n${guidance.map((item) => `- ${item.text}`).join('\n')}` }]
           })
           this.activity(turn, { phase: 'thinking', label: 'Incorporando nova orientação', detail: guidance.map((item) => item.text).join(' ').slice(0, 180), tool: null })
+          this.confirmGuidance(turn, guidance)
           saveCheckpoint('between_steps')
         }
         if (this.killSwitch) throw new Error('kill switch ativo')
@@ -1030,7 +1082,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       this.recordEvent('turn.completed', { turnId: turn.id, jobId: turn.jobId, data: { step: steps, toolCalls: traceToolCalls } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
-      if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, { status: 'completed', result: truncate(completed.text, 12000), completedAt: now() })
+      // Jobs interbot são concluídos por runInterbotJob somente depois de
+      // validar expects/artefatos. O turno não pode antecipar esse estado.
+      if (turn.jobId && !['job-continuation', 'interbot'].includes(turn.kind)) {
+        this.durable?.updateJob(turn.jobId, { status: 'completed', result: truncate(completed.text, 12000), completedAt: now() })
+      }
       if (turn.kind === 'job-continuation') this.finalizeContinuationTurn(turn, completed)
       bot.lastActivityAt = now()
       bot.currentTask = completed.text ? truncate(completed.text, 160) : ''
@@ -1063,11 +1119,13 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       this.recordEvent(cancelled ? 'turn.cancelled' : interrupted ? 'turn.interrupted' : 'turn.failed', { turnId: turn.id, jobId: turn.jobId, data: { error: truncate(message, 500), step: steps } })
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
-      if (turn.jobId && turn.kind !== 'job-continuation') this.durable?.updateJob(turn.jobId, {
-        status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
-        error: message,
-        completedAt: now()
-      })
+      if (turn.jobId && !['job-continuation', 'interbot'].includes(turn.kind)) {
+        this.durable?.updateJob(turn.jobId, {
+          status: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed',
+          error: message,
+          completedAt: now()
+        })
+      }
       if (this.stoppedTurns.delete(bot.id)) {
         this.setStatus(bot.id, 'idle', { error: null, task: 'resposta interrompida', lastActivityAt: bot.lastActivityAt })
         this.store.addAudit({ kind: 'stop', botId: bot.id, groupId, tool: 'turn', args: { kind }, risk: null, result: 'resposta interrompida pelo humano' })
@@ -1101,9 +1159,14 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     } finally {
       clearTimeout(timer)
       if (signal) signal.removeEventListener?.('abort', abortByParent)
-      this.controllers.delete(bot.id)
-      this.turnStartedAt.delete(bot.id)
-      await this.releaseComputer(bot.id, 'fim do turno')
+      this.turnControllers.delete(turn.id)
+      this.turnStartedAt.delete(turn.id)
+      if (this.controllers.get(bot.id) === controller) {
+        const sibling = [...this.activeTurns.values()].find((entry) => entry.botId === bot.id && entry.run.id !== turn.id)
+        const siblingController = sibling ? this.turnControllers.get(sibling.run.id) : null
+        if (siblingController) this.controllers.set(bot.id, siblingController)
+        else this.controllers.delete(bot.id)
+      }
     }
   }
 
@@ -1137,6 +1200,34 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     return this.executionSnapshot(botId)
   }
 
+  steerExecution(botId, text) {
+    const active = this.activeRuns.get(botId)?.run ?? this.durable?.activeTurn(botId)
+    if (!active) return null
+    const guidance = this.durable?.addGuidance(active.id, text)
+    if (!guidance) return null
+    this.recordEvent('guidance.pending', { turnId: active.id, data: { guidanceId: guidance.id, text: guidance.text } })
+    this.emit({ type: 'guidance.pending', botId, executionId: active.id, guidance })
+    return guidance
+  }
+
+  confirmGuidance(turn, guidance) {
+    if (!Array.isArray(guidance) || guidance.length === 0) return
+    const ids = guidance.map((item) => item.id)
+    this.recordEvent('guidance.applied', { turnId: turn.id, data: { ids, texts: guidance.map((item) => item.text) } })
+    this.emit({ type: 'guidance.applied', botId: turn.botId, executionId: turn.id, guidance })
+    const bot = this.store.getBot(turn.botId)
+    if (!bot || !turn.chatKey) return
+    try {
+      const message = this.store.addMessage(defaultMessage({
+        chatKey: turn.chatKey,
+        botId: bot.id,
+        author: { type: 'system', id: 'system', name: 'Sistema' },
+        text: `Orientação aplicada à execução: ${guidance.map((item) => item.text).join(' / ')}`,
+        meta: { guidanceApplied: true, executionId: turn.id, guidanceIds: ids }
+      }))
+      this.emit({ type: 'message', message })
+    } catch {}
+  }
 
   async converseWhileBusy(bot, { text, chatKey }) {
     const previous = this.chatChains.get(bot.id) ?? Promise.resolve()
@@ -1174,7 +1265,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     // Perguntas de status não alteram a execução; orientações são enfileiradas
     // no próprio turno e consumidas no próximo passo do runner.
     const isStatus = /\b(status|andamento|como está|o que está|que horas|quanto falta|entendeu|progresso)\b/iu.test(command) || /\?\s*$/u.test(command)
-    if (!isStatus) this.durable?.addGuidance(execution.executionId, command)
+    if (!isStatus) this.steerExecution(bot.id, command)
     const jobs = execution.jobs ?? []
     const snapshot = [
       `Execução ${execution.executionId}: ${execution.status} / ${execution.phase}`,
@@ -1546,17 +1637,18 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
 
   cancelTurn(botId, reason = 'cancelado pelo humano', turnId = null) {
     let active = false
-    const activeItem = this.activeRuns.get(botId)
-    const activeMatches = !turnId || activeItem?.run?.id === turnId
-    if (activeMatches) {
-      const controller = this.controllers.get(botId)
+    for (const [id, item] of this.activeTurns) {
+      if (item.botId !== botId) continue
+      if (turnId && id !== turnId) continue
+      const controller = this.turnControllers.get(id)
       if (controller) {
         active = true
         try { controller.abort(new Error(reason)) } catch {}
       }
-      if (activeItem?.run) {
-        activeItem.run.cancelReason = reason
-        this.durable?.updateTurn(activeItem.run.id, { cancelReason: reason })
+      if (item.run) {
+        item.run.cancelReason = reason
+        this.durable?.updateTurn(item.run.id, { cancelReason: reason })
+        this.runtimeDb.cancelMailbox(item.run.id, reason)
       }
     }
     const queue = this.queues.get(botId) ?? []
@@ -1564,7 +1656,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     for (const item of queue) {
       const matches = !turnId || item.run?.id === turnId
       if (!matches) { kept.push(item); continue }
-      if (item.run) this.durable?.updateTurn(item.run.id, { status: 'cancelled', cancelReason: reason, endedAt: now() })
+      if (item.run) {
+        this.durable?.updateTurn(item.run.id, { status: 'cancelled', cancelReason: reason, endedAt: now() })
+        this.runtimeDb.cancelMailbox(item.run.id, reason)
+      }
       try { item.reject(Object.assign(new Error(reason), { code: 'CANCELLED' })) } catch {}
     }
     this.queues.set(botId, kept)
@@ -1575,9 +1670,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const bot = this.store.getBot(botId)
     if (!bot) return false
     const active = this.cancelTurn(botId, 'resposta interrompida pelo humano')
-    this.releaseComputer(botId, 'resposta interrompida')
+    if (this.activeCount(botId) <= 1) this.releaseComputer(botId, 'resposta interrompida')
     const current = this.statuses.get(botId)
-    if (!bot.paused && !this.killSwitch && (!current || current.status !== 'paused')) {
+    if (this.activeCount(botId) <= 1 && !bot.paused && !this.killSwitch && (!current || current.status !== 'paused')) {
       this.setStatus(botId, 'idle', { task: 'resposta interrompida' })
     }
     this.store.addAudit({ kind: 'stop', botId, tool: 'turn', args: {}, risk: null, result: active ? 'resposta interrompida' : 'nenhuma resposta ativa' })
@@ -1636,6 +1731,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       try { controller.abort(new Error('plugin de bots descarregado')) } catch {}
       this.setStatus(botId, 'idle', { task: 'plugin descarregado; retomada pendente' })
     }
+    try { this.runtimeDb.resetRunningMailbox() } catch {}
     for (const [botId, queue] of this.queues) {
       for (const item of queue.splice(0)) {
         this.durable?.updateTurn(item.run.id, { status: 'queued', error: 'aguardando recuperação após unload' })
@@ -1652,7 +1748,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     if (this.watchdog) clearInterval(this.watchdog)
     this.leases.clear()
     this.controllers.clear()
+    this.turnControllers.clear()
     this.turnStartedAt.clear()
+    this.activeTurns.clear()
     this.activeRuns.clear()
     await this.durable?.close()
   }

@@ -42,7 +42,8 @@ function defaults(config = {}) {
     lockIdleTimeoutMs: Number(config.lockIdleTimeoutMs) || 120000,
     lockWaitTimeoutMs: Number(config.lockWaitTimeoutMs) || 180000,
     maxGroupBotMessages: Number(config.maxGroupBotMessages) || 12,
-    maxQueuedTurnsPerBot: Number(config.maxQueuedTurnsPerBot) || 50
+    maxQueuedTurnsPerBot: Number(config.maxQueuedTurnsPerBot) || 50,
+    maxConcurrentTurnsPerBot: Number(config.maxConcurrentTurnsPerBot) || 1
   }
 }
 

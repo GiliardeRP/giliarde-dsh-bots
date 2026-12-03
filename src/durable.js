@@ -180,7 +180,7 @@ export class DurableRuntime {
   addGuidance(id, text) {
     const turn = this.state.turns[id]
     if (!turn) return null
-    const guidance = { id: uid('guide'), text: truncate(text, 2000), at: now() }
+    const guidance = { id: uid('guide'), executionId: id, text: truncate(text, 2000), status: 'pending', at: now(), appliedAt: null }
     if (!Array.isArray(turn.guidance)) turn.guidance = []
     turn.guidance.push(guidance)
     turn.updatedAt = now()
@@ -190,9 +190,16 @@ export class DurableRuntime {
 
   takeGuidance(id) {
     const turn = this.state.turns[id]
-    if (!turn || !Array.isArray(turn.guidance) || turn.guidance.length === 0) return []
-    const list = turn.guidance.splice(0)
-    turn.updatedAt = now()
+    if (!turn || !Array.isArray(turn.guidance)) return []
+    const list = turn.guidance.filter((item) => item.status !== 'applied')
+    if (list.length === 0) return []
+    const appliedAt = now()
+    for (const item of list) {
+      item.status = 'applied'
+      item.appliedAt = appliedAt
+      item.executionId = item.executionId ?? id
+    }
+    turn.updatedAt = appliedAt
     this.scheduleSave()
     return list
   }

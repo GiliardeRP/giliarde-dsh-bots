@@ -154,6 +154,7 @@ Limites efetivos:
 - aprovação: segue o deadline do turno + 60 s de margem;
 - interbot aguardando: `interbotTimeoutMs`;
 - fila por bot: `maxQueuedTurnsPerBot` (padrão 50);
+- concorrência por bot: `maxConcurrentTurnsPerBot` (padrão 1; use 2+ para rodar turnos do mesmo agente em paralelo);
 - lock do desktop: `lockWaitTimeoutMs`.
 
 Testes isolados:
