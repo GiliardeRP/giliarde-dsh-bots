@@ -623,10 +623,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   getJob(jobId) {
     const legacy = this.durable?.getJob(jobId)
     const registered = this.jobRegistryLoaded ? this.jobRegistry.get(jobId) : null
-    const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out', 'rejected'])
-    const job = registered
-      ? { ...legacy, ...registered, ...(legacy && terminal.has(legacy.status) ? { status: legacy.status } : {}) }
-      : legacy
+    const sqlite = this.runtimeDb.getJob(jobId)
+    const base = sqlite ?? registered ?? legacy
+    const job = base ? { ...legacy, ...registered, ...sqlite } : null
     if (!job) return null
     return { ...job, active: this.jobControllers.has(jobId) }
   }
@@ -674,6 +673,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     if (['completed', 'failed', 'cancelled'].includes(job.status)) return false
     if (job.turnId) this.durable.updateTurn(job.turnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
     this.durable.updateJob(jobId, { status: 'cancelled', error: reason, completedAt: now() })
+    try { this.runtimeDb.upsertJob({ ...this.getJob(jobId), status: 'cancelled', error: reason, completedAt: now() }) } catch {}
     if (this.jobRegistryLoaded) {
       void (async () => {
         try {
@@ -1252,6 +1252,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     job.expects = Array.isArray(expects) ? expects : []
+    try { this.runtimeDb.upsertJob(job) } catch {}
     try {
       const registry = await this.ensureJobRegistry()
       await registry.create({ id: job.id, fromBotId: fromBot.id, toBotId: toBot.id, text, etapa: 'generico', tentativa: chainDepth, timeoutS: 600, expects })
@@ -1300,6 +1301,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const depth = (this.interbotDepth.get(toBot.id) ?? 0) + 1
     this.interbotDepth.set(toBot.id, depth)
     this.durable?.updateJob(job.id, { status: 'running', startedAt: now() })
+    try { this.runtimeDb.upsertJob({ ...this.getJob(job.id), status: 'running', startedAt: now() }) } catch {}
     try { await this.jobRegistry.transition(job.id, 'delivered'); await this.jobRegistry.transition(job.id, 'running') } catch {}
     this.recordEvent('job.started', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId })
     try {
@@ -1329,8 +1331,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
         try {
-          const outbox = await this.ensureOutbox()
-          await outbox.enqueueOutbox({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })
+          this.runtimeDb.transaction(() => {
+            this.runtimeDb.upsertJob({ ...this.getJob(job.id), status: 'completed', result: reply, completedAt: now() })
+            this.runtimeDb.enqueueOutbox({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })
+            this.runtimeDb.event('job.completed', job.id, { toBotId: toBot.id })
+          })
           await this.drainOutbox(fromBot.id)
         } catch {}
         const record = this.store.addInterbot({
