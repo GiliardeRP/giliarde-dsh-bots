@@ -23,5 +23,9 @@ export class InboxStore {
     this.entries.set(entry.id, entry); await this.append({ type: 'entry', entry }); return { entry, duplicated: false }
   }
   pending(botId = null) { return [...this.entries.values()].filter((e) => e.status === 'pending' && (!botId || e.botId === botId)).sort((a,b) => a.createdAt - b.createdAt) }
+  async ackKey(dedupeKey) {
+    const entry = [...this.entries.values()].find((item) => item.dedupeKey === dedupeKey && item.status === 'pending')
+    return entry ? this.ack(entry.id) : false
+  }
   async ack(id) { const entry = this.entries.get(id); if (!entry) return false; entry.status = 'delivered'; await this.append({ type: 'ack', id, at: Date.now() }); return true }
 }

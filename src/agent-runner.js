@@ -456,6 +456,21 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     })
   }
 
+  async dispatchInbox(botId) {
+    const inbox = await this.ensureInbox()
+    const pending = inbox.pending(botId)
+    if (!pending.length) return false
+    if (this.controllers?.has(botId) || (this.queues?.get(botId)?.length ?? 0) > 0) return false
+    const bot = this.store.getBot(botId)
+    if (!bot) return false
+    const prompt = `EVENTOS DE JOB PENDENTES:\n${pending.map((e) => `- ${e.kind}: ${JSON.stringify(e.payload)}`).join('\n')}\n\nIncorpore estes eventos no seu contexto e responda ao humano se houver entrega relevante.`
+    try {
+      await this.runTurn(bot, { prompt, kind: 'inbox-wake', chatKey: chatKeyForBot(bot.id) })
+      for (const entry of pending) await inbox.ack(entry.id)
+      return true
+    } catch { return false }
+  }
+
   async ensureInbox() { if (!this.inboxLoaded) { await this.inbox.load(); this.inboxLoaded = true } return this.inbox }
 
   async ensureJobRegistry() { if (!this.jobRegistryLoaded) { await this.jobRegistry.load(); this.jobRegistryLoaded = true } return this.jobRegistry }
@@ -1440,6 +1455,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       })
       const text = String(result.text ?? '').trim()
       this.durable?.updateJob(job.id, { continuationStatus: 'completed', continuationTurnId: result.turnId ?? continuationTurn?.id ?? null })
+      void this.ensureInbox().then((inbox) => inbox.ackKey(`${job.id}:completed`)).catch(() => {})
       this.recordEvent('job.continuation_completed', { jobId: job.id, turnId: result.turnId ?? parentTurn.id, data: { textLength: text.length } })
       return true
     } catch (error) {
