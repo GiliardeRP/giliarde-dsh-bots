@@ -6,6 +6,7 @@ import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
 import { JobRegistry } from './job-registry.js'
 import { InboxStore } from './inbox.js'
+import { Outbox } from './outbox.js'
 import { createComputerTools } from './tools.js'
 import { createBuiltinTools } from './builtin-tools.js'
 
@@ -60,6 +61,8 @@ export class BotRunner {
     this.jobRegistryLoaded = false
     this.inbox = new InboxStore(store.rootDir)
     this.inboxLoaded = false
+    this.outbox = new Outbox(store.rootDir)
+    this.outboxLoaded = false
     this.leases = new Map()
     this.artifacts = new Map()
     this.controllers = new Map()
@@ -473,6 +476,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       return false
     }
   }
+
+  async ensureOutbox() { if (!this.outboxLoaded) { await this.outbox.load(); this.outboxLoaded = true } return this.outbox }
 
   async ensureInbox() { if (!this.inboxLoaded) { await this.inbox.load(); this.inboxLoaded = true } return this.inbox }
 
@@ -1307,6 +1312,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
+        void this.ensureOutbox().then((outbox) => outbox.enqueue({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id }, dedupeKey: `${job.id}:completed` })).catch(() => {})
         void this.ensureInbox().then((inbox) => inbox.enqueue({ botId: fromBot.id, kind: 'job.completed', payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })).catch(() => {})
         const record = this.store.addInterbot({
           jobId: job.id,
