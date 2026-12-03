@@ -177,9 +177,10 @@ function sseHead(res) {
   res.write('retry: 1500\n\n')
 }
 
-function sseSend(res, data) {
+function sseSend(res, data, id = null) {
   try {
-    res.write(`data: ${JSON.stringify(data)}\n\n`)
+    const prefix = id !== null && id !== undefined ? `id: ${id}\n` : ''
+    res.write(`${prefix}data: ${JSON.stringify(data)}\n\n`)
   } catch {}
 }
 
@@ -228,7 +229,23 @@ export class BotsApi {
   }
 
   broadcastEvent(event) {
-    for (const res of this.clients) sseSend(res, event)
+    let seq = null
+    try {
+      const turnId = event.turnId ?? event.turn?.id ?? event.execution?.executionId ?? null
+      const jobId = event.jobId ?? event.job?.id ?? null
+      const stored = this.runner.runtimeDb.appendEvent({
+        type: event.type ?? 'event',
+        entityId: event.id ?? turnId ?? jobId ?? null,
+        turnId,
+        jobId,
+        stream: true,
+        at: Number(event.at) || now(),
+        payload: event
+      })
+      seq = stored.seq
+    } catch {}
+    const frame = seq === null ? event : { ...event, seq }
+    for (const res of this.clients) sseSend(res, frame, seq)
   }
 
   async handle(req, res) {
@@ -248,13 +265,45 @@ export class BotsApi {
         return sendJson(res, 200, { ok: true, executions })
       }
       if (req.method === 'GET' && pathname === '/bots-api/runtime/events') {
+        const limit = Math.min(5000, Math.max(1, Number(url.searchParams.get('limit')) || 500))
+        const after = Math.max(0, Number(url.searchParams.get('after')) || 0)
+        const beforeParam = Number(url.searchParams.get('before'))
+        const filters = {
+          after,
+          before: Number.isFinite(beforeParam) && beforeParam > 0 ? beforeParam : null,
+          turnId: url.searchParams.get('turnId'),
+          jobId: url.searchParams.get('jobId'),
+          type: url.searchParams.get('type'),
+          order: url.searchParams.get('order') === 'desc' ? 'desc' : 'asc',
+          limit: limit + 1
+        }
+        const rows = this.runner.runtimeDb.listEvents(filters)
+        const hasMore = rows.length > limit
+        const page = rows.slice(0, limit).map((row) => ({
+          ...row.payload,
+          seq: row.seq,
+          at: row.payload?.at ?? row.at,
+          turnId: row.turnId ?? row.payload?.turnId ?? null,
+          jobId: row.jobId ?? row.payload?.jobId ?? null
+        }))
+        const fallback = page.length === 0 && after === 0
+          ? (this.durable?.listEvents({
+              turnId: filters.turnId,
+              jobId: filters.jobId,
+              limit
+            }) ?? [])
+          : []
         return sendJson(res, 200, {
           ok: true,
-          events: this.durable?.listEvents({
-            turnId: url.searchParams.get('turnId'),
-            jobId: url.searchParams.get('jobId'),
-            limit: Math.min(5000, Math.max(1, Number(url.searchParams.get('limit')) || 500))
-          }) ?? []
+          events: page.length > 0 ? page : fallback,
+          pagination: {
+            after,
+            before: filters.before,
+            limit,
+            hasMore,
+            nextAfter: page.at(-1)?.seq ?? after,
+            nextBefore: page[0]?.seq ?? filters.before
+          }
         })
       }
       if (req.method === 'GET' && pathname === '/bots-api/approval-grants') {
@@ -353,9 +402,23 @@ export class BotsApi {
   }
 
   handleEvents(req, res) {
+    const url = new URL(req.url, 'http://localhost')
+    const headerId = Number(req.headers['last-event-id'])
+    const queryId = Number(url.searchParams.get('lastEventId'))
+    const lastEventId = Math.max(0, Number.isFinite(headerId) && headerId > 0 ? headerId : Number.isFinite(queryId) ? queryId : 0)
     sseHead(res)
     this.clients.add(res)
-    sseSend(res, { type: 'hello', at: now() })
+    let replayed = 0
+    if (lastEventId > 0) {
+      try {
+        const rows = this.runner.runtimeDb.listEvents({ after: lastEventId, stream: true, limit: 5000, order: 'asc' })
+        for (const row of rows) {
+          sseSend(res, { ...row.payload, seq: row.seq, at: row.payload?.at ?? row.at }, row.seq)
+          replayed += 1
+        }
+      } catch {}
+    }
+    sseSend(res, { type: 'hello', at: now(), replayed, lastEventId })
     const ping = setInterval(() => {
       try { res.write(': ping\n\n') } catch {}
     }, 20000)

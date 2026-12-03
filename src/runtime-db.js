@@ -30,7 +30,13 @@ export class RuntimeDb {
     this.ensureColumn('mailbox', 'last_error', 'TEXT')
     this.ensureColumn('mailbox', 'updated_at', 'INTEGER')
     this.ensureColumn('mailbox', 'completed_at', 'INTEGER')
+    this.ensureColumn('events', 'turn_id', 'TEXT')
+    this.ensureColumn('events', 'job_id', 'TEXT')
+    this.ensureColumn('events', 'stream', 'INTEGER NOT NULL DEFAULT 1')
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_mailbox_ref ON mailbox(ref_id,status);')
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_events_turn ON events(turn_id,seq);')
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_events_job ON events(job_id,seq);')
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_events_stream ON events(stream,seq);')
   }
   ensureColumn(table, column, definition) {
     const columns = this.db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name)
@@ -161,6 +167,47 @@ export class RuntimeDb {
     params.push(Math.max(1, Math.min(500, Number(limit) || 50)))
     return this.db.prepare(sql).all(...params)
   }
-  event(type, entityId, payload) { this.db.prepare('INSERT INTO events(type,entity_id,payload,created_at) VALUES(?,?,?,?)').run(type, entityId, JSON.stringify(payload ?? {}), Date.now()) }
+  appendEvent({ type, entityId = null, turnId = null, jobId = null, stream = true, payload = {}, at = null }) {
+    const createdAt = Number(at) || Date.now()
+    const info = this.db.prepare('INSERT INTO events(type,entity_id,turn_id,job_id,stream,payload,created_at) VALUES(?,?,?,?,?,?,?)')
+      .run(type, entityId, turnId, jobId, stream ? 1 : 0, JSON.stringify(payload ?? {}), createdAt)
+    const seq = Number(info.lastInsertRowid)
+    if (seq % 500 === 0) this.pruneEvents()
+    return { seq, type, entityId, turnId, jobId, stream: Boolean(stream), payload, at: createdAt }
+  }
+  event(type, entityId, payload, { turnId = null, jobId = null } = {}) {
+    const at = Date.now()
+    return this.appendEvent({
+      type, entityId, turnId, jobId, stream: false, at,
+      payload: { type, entityId, turnId, jobId, at, data: payload ?? {} }
+    })
+  }
+  listEvents({ after = 0, before = null, turnId = null, jobId = null, type = null, stream = null, limit = 500, order = 'asc' } = {}) {
+    let sql = 'SELECT * FROM events WHERE seq>?'
+    const params = [Math.max(0, Number(after) || 0)]
+    if (before !== null && before !== undefined && Number(before) > 0) { sql += ' AND seq<?'; params.push(Number(before)) }
+    if (turnId) { sql += ' AND turn_id=?'; params.push(turnId) }
+    if (jobId) { sql += ' AND job_id=?'; params.push(jobId) }
+    if (type) { sql += ' AND type=?'; params.push(type) }
+    if (stream !== null && stream !== undefined) { sql += ' AND stream=?'; params.push(stream ? 1 : 0) }
+    const descending = String(order).toLowerCase() === 'desc'
+    sql += ` ORDER BY seq ${descending ? 'DESC' : 'ASC'} LIMIT ?`
+    params.push(Math.max(1, Math.min(5000, Number(limit) || 500)))
+    return this.db.prepare(sql).all(...params).map((row) => ({
+      seq: Number(row.seq),
+      type: row.type,
+      entityId: row.entity_id,
+      turnId: row.turn_id,
+      jobId: row.job_id,
+      stream: Boolean(row.stream),
+      at: Number(row.created_at),
+      payload: JSON.parse(row.payload ?? '{}')
+    }))
+  }
+  lastEventSeq() { const row = this.db.prepare('SELECT MAX(seq) AS seq FROM events').get(); return Number(row?.seq) || 0 }
+  pruneEvents(max = 50000) {
+    const last = this.lastEventSeq()
+    if (last > max) this.db.prepare('DELETE FROM events WHERE seq<=?').run(last - max)
+  }
   close() { try { this.db.close() } catch {} }
 }

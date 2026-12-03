@@ -753,7 +753,20 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   }
 
   recordEvent(type, { turnId = null, jobId = null, approvalId = null, data = {} } = {}) {
-    this.durable?.appendEvent({ type, turnId, jobId, approvalId, data })
+    const at = now()
+    const event = { type, at, turnId, jobId, approvalId, data }
+    this.durable?.appendEvent(event)
+    try {
+      this.runtimeDb.appendEvent({
+        type,
+        entityId: turnId ?? jobId ?? approvalId ?? null,
+        turnId,
+        jobId,
+        stream: false,
+        at,
+        payload: event
+      })
+    } catch {}
   }
 
   getJob(jobId) {
