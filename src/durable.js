@@ -133,7 +133,7 @@ export class DurableRuntime {
     return events.slice(-Math.max(1, Math.min(5000, Number(limit) || 500)))
   }
 
-  createTurn({ botId, parentTurnId = null, jobId = null, groupId = null, kind = 'chat', chatKey = null, prompt = '', meta = {} }) {
+  createTurn({ botId, parentTurnId = null, jobId = null, groupId = null, kind = 'chat', chatKey = null, threadId = null, prompt = '', meta = {} }) {
     const turn = {
       id: uid('turn'),
       botId,
@@ -142,6 +142,7 @@ export class DurableRuntime {
       groupId,
       kind,
       chatKey,
+      threadId: threadId || chatKey || (groupId ? `group:${groupId}` : jobId ? `job:${jobId}` : `bot:${botId}`),
       status: 'queued',
       prompt: truncate(prompt, MAX_TEXT),
       step: 0,

@@ -202,8 +202,74 @@ export class BotRunner {
     return new Map(all.filter((tool) => !disabled.has(tool.name)).map((tool) => [tool.name, tool]))
   }
 
-  systemPrompt(bot, kind, groupId) {
-    const allMemories = this.store.getMemories(bot.id)
+  contextBlock(turn) {
+    if (!turn) return ''
+    const thread = this.runtimeDb.getContext('thread', turn.threadId)
+    const task = turn.jobId ? this.runtimeDb.getContext('task', turn.jobId) : null
+    const artifacts = this.runtimeDb.listArtifacts({ threadId: turn.threadId, limit: 6 })
+    const parts = []
+    if (thread?.turns?.length) {
+      const recent = thread.turns.slice(-4).map((item) => `- ${item.kind} [${item.turnId}]: ${truncate(item.text ?? '', 320) || '(sem texto)'}`)
+      parts.push(`Últimos passos desta thread (${turn.threadId}):\n${recent.join('\n')}`)
+    }
+    if (task) {
+      parts.push(`Tarefa ${task.jobId}: ${task.status}${task.text ? ` — pedido: ${truncate(task.text, 240)}` : ''}${task.result ? `\nResultado: ${truncate(task.result, 360)}` : ''}`)
+    }
+    if (artifacts.length) {
+      parts.push(`Artefatos desta thread:\n${artifacts.map((item) => `- ${item.name || item.path || item.id}${item.bytes ? ` (${item.bytes} bytes)` : ''}`).join('\n')}`)
+    }
+    return parts.length ? `\n\nCONTEXTO DA TAREFA/THREAD (use sem repetir o que já foi feito):\n${parts.join('\n\n')}` : ''
+  }
+
+  rememberTurn(turn, completed) {
+    if (!turn?.threadId) return
+    try {
+      const current = this.runtimeDb.getContext('thread', turn.threadId) ?? { turns: [] }
+      const entry = {
+        turnId: turn.id,
+        kind: turn.kind,
+        text: truncate(completed.text ?? '', 600),
+        artifact: completed.artifact ?? null,
+        at: now()
+      }
+      const turns = [...(Array.isArray(current.turns) ? current.turns.filter((item) => item.turnId !== turn.id) : []), entry].slice(-8)
+      this.runtimeDb.setContext('thread', turn.threadId, {
+        ...current,
+        threadId: turn.threadId,
+        lastTurnId: turn.id,
+        lastText: entry.text,
+        turns
+      })
+      if (completed.artifact) {
+        this.runtimeDb.registerArtifact({
+          id: `shot:${turn.id}:${completed.artifact}`,
+          turnId: turn.id,
+          threadId: turn.threadId,
+          jobId: turn.jobId,
+          kind: 'screenshot',
+          path: completed.artifact,
+          name: 'screenshot',
+          mediaType: 'image/jpeg',
+          bytes: 0
+        })
+      }
+      if (turn.jobId && turn.kind !== 'interbot') {
+        const task = this.runtimeDb.getContext('task', turn.jobId) ?? { jobId: turn.jobId }
+        this.runtimeDb.setContext('task', turn.jobId, {
+          ...task,
+          status: 'completed',
+          result: truncate(completed.text ?? '', 1200),
+          threadId: turn.threadId,
+          completedAt: now()
+        })
+      }
+    } catch (error) {
+      this.logger?.warn?.(`bots: falha ao registrar contexto: ${String(error)}`)
+    }
+  }
+
+  systemPrompt(bot, kind, groupId, turn = null) {
+    const allMemories = this.store.getMemories(bot.id, turn ? { threadId: turn.threadId, taskId: turn.jobId } : null)
     const manualMemories = allMemories.filter((item) => item.source !== 'auto-learn').slice(-15)
     const learnedMemories = allMemories.filter((item) => item.source === 'auto-learn').slice(-10)
     const memories = [...manualMemories, ...learnedMemories]
@@ -225,7 +291,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
 - Quando produzir um arquivo, vídeo, imagem ou documento para o humano, use send_file para anexar no chat. Não mande apenas caminho local ou URL quando puder anexar.
 - Eficiência de arquivos: estrutura repetitiva -> run_script com gerador/template; mudança pequena -> edit ancorado; conteúdo novo e único em lote -> write_many; write inteiro só para arquivo novo/grande. Valide sintaxe no mesmo turno. Não escreva um arquivo por turno por padrão.\n- Para usar o computador: tire um screenshot antes de clicar, use coordenadas em pixels da imagem mais recente e relate o que viu.
 - No Chrome, se clicar no conteúdo da página não responder, use o teclado: Ctrl+L para a barra de endereço, digite a URL, Enter; use Tab/Shift+Tab para percorrer controles e Enter/Espaço para ativar.\n- Você nunca deve revelar segredos, tokens, senhas, chaves ou conteúdo sensível; redija.\n- Não faça compras, envios externos, alterações de sistema ou exclusões sem confirmação do humano; o sistema pode pedir confirmação automaticamente.
-- Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${groupBlock}`
+- Não crie arquivos, sites, protótipos ou código sem um pedido explícito do humano. Em conversa de grupo, contribua com texto curto e concreto.\n- Limite de passos por tarefa: ${Number(bot.limits.maxSteps) === 0 ? 'ilimitado' : bot.limits.maxSteps}. Consumo atual: ${cost.hourTokens} tokens/hora, ${cost.dayTokens} tokens/dia. Limites: ${Number(bot.limits.maxTokensHour) === 0 ? 'ilimitado' : bot.limits.maxTokensHour}/h e ${Number(bot.limits.maxTokensDay) === 0 ? 'ilimitado' : bot.limits.maxTokensDay}/d.\n- Responda em português do Brasil, a menos que o humano use outro idioma.${bot.canManage ? '\n- ORQUESTRAÇÃO: quando estiver coordenando outros bots, fale com o humano em UMA resposta organizada, com seções curtas de andamento, quem executou, o que concluiu e o próximo passo. Não despeje várias mensagens soltas.' : ''}${memory}${this.contextBlock(turn)}${groupBlock}`
   }
 
   async callModel({ bot, system, messages, tools, signal }) {
@@ -313,7 +379,14 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
                 ? 'Reduza o escopo ou peça autorização para elevar o limite.'
                 : 'Verifique a pré-condição e não repita o mesmo comando sem mudar a abordagem.'
     const text = `[auto-aprendizado] ${stage}${tool ? ` ${tool}` : ''}: ${message} → ${hint}`
-    const memory = this.store.addMemory(bot.id, text, 'auto-learn', { fingerprint, stage, tool, turnId, error: message })
+    const turn = turnId ? this.durable?.getTurn(turnId) : null
+    const scope = turn?.jobId ? 'task' : turn?.threadId ? 'thread' : 'global'
+    const memory = this.store.addMemory(bot.id, text, 'auto-learn', {
+      fingerprint, stage, tool, turnId, error: message,
+      scope,
+      threadId: turn?.threadId ?? null,
+      taskId: turn?.jobId ?? null
+    })
     this.store.addAudit({ kind: 'auto-learn', botId: bot.id, turnId, tool: tool ?? 'turn', args: redact(args), risk: null, result: truncate(text, 500) })
     this.recordEvent('memory.auto_learn', { turnId, data: { memoryId: memory.id, tool, stage, error: truncate(message, 300) } })
     this.emit({ type: 'memory.updated', botId: bot.id, memory })
@@ -359,8 +432,15 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     return { content, isError, value }
   }
 
-  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, signal = null, forceResume = false } = {}) {
+  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, threadId = null, signal = null, forceResume = false } = {}) {
     const existing = turnId ? this.durable?.getTurn(turnId) : null
+    const parentTurn = parentTurnId ? this.durable?.getTurn(parentTurnId) : null
+    const resolvedThreadId = threadId
+      || parentTurn?.threadId
+      || (groupId ? `group:${groupId}` : null)
+      || chatKey
+      || (jobId ? `job:${jobId}` : null)
+      || `bot:${bot.id}`
     const run = existing ?? this.durable?.createTurn({
       botId: bot.id,
       parentTurnId,
@@ -368,18 +448,20 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       groupId,
       kind,
       chatKey,
+      threadId: resolvedThreadId,
       prompt,
       meta: { disableInterbot }
     }) ?? {
       id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      botId: bot.id, prompt, status: 'queued', checkpoint: null
+      botId: bot.id, threadId: resolvedThreadId, prompt, status: 'queued', checkpoint: null
     }
+    if (existing && !existing.threadId) this.durable?.updateTurn(existing.id, { threadId: resolvedThreadId })
     if (!existing) {
       this.startedTurns += 1
       this.recordEvent('turn.queued', { turnId: run.id, jobId: run.jobId, data: { botId: bot.id, kind, parentTurnId: run.parentTurnId, groupId } })
       void this.durable?.flush()
     }
-    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId, forceResume }
+    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId, threadId: run.threadId ?? resolvedThreadId, forceResume }
     const existingQueue = this.queues.get(bot.id) ?? []
     if (existingQueue.length >= (Number(this.config.maxQueuedTurnsPerBot) || 50)) {
       this.durable?.updateTurn(run.id, { status: 'failed', error: 'fila do bot cheia', endedAt: now() })
@@ -506,6 +588,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       turnId: turn.id,
       parentTurnId: turn.parentTurnId,
       jobId: turn.jobId,
+      threadId: turn.threadId,
       forceResume: force
     })
   }
@@ -574,6 +657,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         turnId: turn.id,
         parentTurnId: turn.parentTurnId,
         jobId: turn.jobId,
+        threadId: turn.threadId,
         signal: null
       }).catch((error) => this.logger?.warn?.(`bots: falha ao recuperar ${turn.id}: ${String(error)}`))
       count += 1
@@ -818,7 +902,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     try {
       const tools = this.buildTools(bot, { disableInterbot })
       const toolList = [...tools.values()]
-      const system = this.systemPrompt(bot, kind, groupId)
+      const system = this.systemPrompt(bot, kind, groupId, turn)
       messages = Array.isArray(checkpoint?.messages) && checkpoint.messages.length > 0
         ? checkpoint.messages
         : [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
@@ -1093,6 +1177,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       this.store.upsertBot(bot)
       this.setStatus(bot.id, 'idle', { task: '', lastActivityAt: bot.lastActivityAt })
       this.emit({ type: 'bot.cost', botId: bot.id, ...this.costFor(bot.id) })
+      this.rememberTurn(turn, completed)
       void this.writeMetrics(bot, turn, 'completed', usage, traceStartedAt, steps, filesTouched, usedLevels)
       return completed
     } catch (error) {
@@ -1345,6 +1430,21 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     job.expects = Array.isArray(expects) ? expects : []
     try { this.runtimeDb.upsertJob(job) } catch {}
     try {
+      this.runtimeDb.setContext('task', job.id, {
+        jobId: job.id,
+        fromBotId: fromBot.id,
+        fromName: fromBot.name,
+        toBotId: toBot.id,
+        toName: toBot.name,
+        text: String(text ?? '').slice(0, 4000),
+        status: 'queued',
+        expects: job.expects,
+        parentTurnId,
+        threadId: parentTurn?.threadId ?? null,
+        createdAt: now()
+      })
+    } catch {}
+    try {
       const registry = await this.ensureJobRegistry()
       await registry.create({ id: job.id, fromBotId: fromBot.id, toBotId: toBot.id, text, etapa: 'generico', tentativa: chainDepth, timeoutS: 600, expects })
     } catch {}
@@ -1393,6 +1493,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     this.interbotDepth.set(toBot.id, depth)
     this.durable?.updateJob(job.id, { status: 'running', startedAt: now() })
     try { this.runtimeDb.upsertJob({ ...this.getJob(job.id), status: 'running', startedAt: now() }) } catch {}
+    try {
+      const task = this.runtimeDb.getContext('task', job.id) ?? { jobId: job.id }
+      this.runtimeDb.setContext('task', job.id, { ...task, status: 'running', startedAt: now() })
+    } catch {}
     try { await this.jobRegistry.transition(job.id, 'delivered'); await this.jobRegistry.transition(job.id, 'running') } catch {}
     this.recordEvent('job.started', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId })
     try {
@@ -1418,6 +1522,32 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       }
       if (!reply && !expects.length) throw new Error('job sem resultado textual e sem artefato esperado')
       if (reply || expects.length) {
+        const jobTurn = result.turnId ? this.durable?.getTurn(result.turnId) : null
+        for (const artifact of validArtifacts) {
+          try {
+            this.runtimeDb.registerArtifact({
+              id: `file:${job.id}:${artifact.path}`,
+              turnId: result.turnId ?? null,
+              threadId: jobTurn?.threadId ?? null,
+              jobId: job.id,
+              kind: 'file',
+              path: artifact.path,
+              name: path.basename(artifact.path),
+              bytes: artifact.bytes
+            })
+          } catch {}
+        }
+        try {
+          const task = this.runtimeDb.getContext('task', job.id) ?? { jobId: job.id }
+          this.runtimeDb.setContext('task', job.id, {
+            ...task,
+            status: 'completed',
+            result: reply,
+            artifacts: validArtifacts,
+            threadId: jobTurn?.threadId ?? task.threadId ?? null,
+            completedAt: now()
+          })
+        } catch {}
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
@@ -1448,6 +1578,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const cancelled = /cancel|abort|kill switch/iu.test(message) || signal.aborted
+      try {
+        const task = this.runtimeDb.getContext('task', job.id) ?? { jobId: job.id }
+        this.runtimeDb.setContext('task', job.id, { ...task, status: cancelled ? 'cancelled' : 'failed', error: truncate(message, 1000), completedAt: now() })
+      } catch {}
       try { await this.jobRegistry.transition(job.id, cancelled ? 'cancelled' : 'failed', { error: message }) } catch {}
       this.durable?.updateJob(job.id, {
         status: cancelled ? 'cancelled' : 'failed',
@@ -1553,6 +1687,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       groupId: null,
       kind: 'job-continuation',
       chatKey,
+      threadId: parentTurn.threadId || chatKey,
       prompt,
       meta: { jobContinuation: true, jobDepth: Number(job.depth) || 1 }
     })

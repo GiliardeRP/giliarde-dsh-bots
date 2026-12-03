@@ -93,7 +93,7 @@ export class RoutineRunner {
   async execute(routine, bot) {
     const prompt = `[ROTINA "${routine.name}"]\n${routine.prompt}\n\nExecute a rotina agora. Se for usar ferramentas, use. No fim, relate em poucas palavras o resultado.`
     try {
-      const result = await this.runner.runTurn(bot, { prompt, kind: 'routine' })
+      const result = await this.runner.runTurn(bot, { prompt, kind: 'routine', threadId: `routine:${routine.id}` })
       routine.lastRunAt = now()
       routine.lastResult = String(result.text ?? '').slice(0, 2000)
       routine.updatedAt = now()

@@ -188,7 +188,7 @@ export class McpService {
     const history = conversation.messages.slice(-20).map((item) => `${item.role === 'user' ? 'Cliente MCP' : bot.name}: ${item.text}`).join('\n')
     const prompt = `Conversa via MCP com ${bot.name}.\\nHISTÓRICO DESTA CONVERSA:\\n${history}\\n\\nResponda como ${bot.name}. Esta é uma execução em background; use as ferramentas normais quando precisar.`
     const turn = this.durable.createTurn({ botId, kind: 'mcp', chatKey, prompt, meta: { mcpClientId: client.id, conversationId: conversation.id, source: 'mcp' } })
-    const promise = this.runner.runTurn(bot, { prompt, chatKey, kind: 'mcp', turnId: turn.id })
+    const promise = this.runner.runTurn(bot, { prompt, chatKey, kind: 'mcp', turnId: turn.id, threadId: `mcp:${conversation.id}` })
     void promise.then((result) => {
       const out = String(result?.text ?? '').trim()
       conversation.messages.push({ role: 'assistant', text: truncate(out, 8000), at: now(), executionId: turn.id })

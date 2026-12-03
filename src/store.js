@@ -280,8 +280,18 @@ export class BotsStore {
     return message
   }
 
-  getMemories(botId) {
-    return this.state.memories[botId] ?? []
+  getMemories(botId, options = null) {
+    const { threadId = null, taskId = null } = options ?? {}
+    const list = this.state.memories[botId] ?? []
+    if (!threadId && !taskId) return list
+    return list.filter((memory) => {
+      const meta = memory.meta ?? {}
+      const scope = meta.scope ?? 'global'
+      if (scope === 'global') return true
+      if (scope === 'thread') return Boolean(threadId) && meta.threadId === threadId
+      if (scope === 'task') return Boolean(taskId) && meta.taskId === taskId
+      return false
+    })
   }
 
   addMemory(botId, text, source = 'auto', meta = {}) {

@@ -17,6 +17,10 @@ export class RuntimeDb {
       CREATE TABLE IF NOT EXISTS mailbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, bot_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_mailbox_pending ON mailbox(bot_id,status,seq);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, entity_id TEXT, payload TEXT, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS contexts (scope TEXT NOT NULL, ref_id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(scope, ref_id));
+      CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, turn_id TEXT, thread_id TEXT, job_id TEXT, kind TEXT NOT NULL, path TEXT, name TEXT, media_type TEXT, bytes INTEGER, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_thread ON artifacts(thread_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_job ON artifacts(job_id, created_at);
     `)
     // Migração aditiva: bancos da etapa 2 já têm a tabela mailbox sem as
     // colunas de ciclo de vida. ALTER TABLE preserva os dados existentes.
@@ -127,6 +131,35 @@ export class RuntimeDb {
     if (status) { sql += ' AND status=?'; params.push(status) }
     sql += ' ORDER BY seq DESC LIMIT ?'; params.push(Math.max(1, Math.min(2000, Number(limit) || 200)))
     return this.db.prepare(sql).all(...params).map((r) => ({ ...r, payload: JSON.parse(r.payload) }))
+  }
+  setContext(scope, refId, data) {
+    const now = Date.now()
+    this.db.prepare('INSERT INTO contexts(scope,ref_id,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope,ref_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at').run(scope, refId, JSON.stringify(data ?? {}), now, now)
+    return this.getContext(scope, refId)
+  }
+  getContext(scope, refId) {
+    const row = this.db.prepare('SELECT data FROM contexts WHERE scope=? AND ref_id=?').get(scope, refId)
+    return row ? JSON.parse(row.data) : null
+  }
+  listContexts(scope = null, limit = 100) {
+    const rows = scope
+      ? this.db.prepare('SELECT * FROM contexts WHERE scope=? ORDER BY updated_at DESC LIMIT ?').all(scope, Math.max(1, Math.min(1000, Number(limit) || 100)))
+      : this.db.prepare('SELECT * FROM contexts ORDER BY updated_at DESC LIMIT ?').all(Math.max(1, Math.min(1000, Number(limit) || 100)))
+    return rows.map((row) => ({ ...row, data: JSON.parse(row.data) }))
+  }
+  registerArtifact({ id, turnId = null, threadId = null, jobId = null, kind = 'file', path = null, name = null, mediaType = null, bytes = 0 }) {
+    this.db.prepare('INSERT OR REPLACE INTO artifacts(id,turn_id,thread_id,job_id,kind,path,name,media_type,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, turnId, threadId, jobId, kind, path, name, mediaType, Number(bytes) || 0, Date.now())
+    return this.db.prepare('SELECT * FROM artifacts WHERE id=?').get(id)
+  }
+  listArtifacts({ threadId = null, turnId = null, jobId = null, limit = 50 } = {}) {
+    let sql = 'SELECT * FROM artifacts WHERE 1=1'
+    const params = []
+    if (threadId) { sql += ' AND thread_id=?'; params.push(threadId) }
+    if (turnId) { sql += ' AND turn_id=?'; params.push(turnId) }
+    if (jobId) { sql += ' AND job_id=?'; params.push(jobId) }
+    sql += ' ORDER BY created_at DESC LIMIT ?'
+    params.push(Math.max(1, Math.min(500, Number(limit) || 50)))
+    return this.db.prepare(sql).all(...params)
   }
   event(type, entityId, payload) { this.db.prepare('INSERT INTO events(type,entity_id,payload,created_at) VALUES(?,?,?,?)').run(type, entityId, JSON.stringify(payload ?? {}), Date.now()) }
   close() { try { this.db.close() } catch {} }
