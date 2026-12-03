@@ -85,3 +85,14 @@ test('conclusão enfileira evento durável na inbox do solicitante', async () =>
   assert.equal((await h.runner.ensureInbox()).pending(parent.id)[0].payload.jobId, sent.jobId)
   await h.cleanup()
 })
+
+test('T17/T23 inbox acorda bot ocioso e confirma entrega', async () => {
+  const h = await makeHarness()
+  const bot = await h.addBot('Wake')
+  const inbox = await h.runner.ensureInbox()
+  const { entry } = await inbox.enqueue({ botId: bot.id, kind: 'job.completed', payload: { jobId: 'j1' }, dedupeKey: 'j1:completed' })
+  h.responses.push({ text: 'evento recebido', toolCalls: [] })
+  assert.equal(await h.runner.dispatchInbox(bot.id), true)
+  assert.equal((await h.runner.ensureInbox()).pending(bot.id).length, 0)
+  await h.cleanup()
+})
