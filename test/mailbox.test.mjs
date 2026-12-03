@@ -18,3 +18,13 @@ test('mailbox ordena por sequência e claim é atômico', async () => {
   db.close()
   await fs.rm(root, { recursive: true, force: true })
 })
+
+test('T21 claims concorrentes não entregam a mesma mensagem duas vezes', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-mb-'))
+  const db = new RuntimeDb(root)
+  db.enqueueMailbox({ botId: 'b', payload: { n: 1 } })
+  const [a, b] = await Promise.all([Promise.resolve(db.claimMailbox('b', 1)), Promise.resolve(db.claimMailbox('b', 1))])
+  assert.equal(a.length + b.length, 1)
+  db.close()
+  await fs.rm(root, { recursive: true, force: true })
+})
