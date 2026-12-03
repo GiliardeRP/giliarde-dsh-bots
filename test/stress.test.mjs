@@ -42,7 +42,7 @@ test('20 turnos simultâneos em 5 bots concluem uma vez e sem mistura', async ()
   assert.equal(new Set(results.map((result) => result.turnId)).size, 20)
   assert.equal(durable.listTurns({ status: 'completed', limit: 100 }).length, 20)
   assert.equal([...r.queues.values()].reduce((sum, queue) => sum + queue.length, 0), 0)
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('jobs encadeados entre três bots mantêm IDs e resultados isolados', async () => {
@@ -62,7 +62,7 @@ test('jobs encadeados entre três bots mantêm IDs e resultados isolados', async
   assert.ok(r1.result); assert.ok(r2.result)
   assert.notEqual(r1.id, r2.id)
   assert.equal(durable.listJobs({ status: 'completed', limit: 10 }).length, 2)
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('falha de ferramenta não retenta e fica registrada nos eventos', async () => {
@@ -84,7 +84,7 @@ test('falha de ferramenta não retenta e fica registrada nos eventos', async () 
   const events = durable.listEvents({ turnId: result.turnId, limit: 100 })
   assert.ok(events.some((event) => event.type === 'tool.result' && event.data?.isError === true))
   assert.equal(events.filter((event) => event.type === 'tool.intent' && event.data?.toolCallId === 'fail-call').length, 1)
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('reinícios repetidos não recriam um turno já concluído', async () => {
@@ -102,7 +102,7 @@ test('reinícios repetidos não recriam um turno já concluído', async () => {
     await d.close()
   }
   assert.equal(durable.listEvents({ turnId: result.turnId, limit: 10 }).some((event) => event.type === 'turn.completed'), true)
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('continuação automática sobrevive a unload e conclui uma vez', async () => {
@@ -155,7 +155,7 @@ test('continuação automática sobrevive a unload e conclui uma vez', async () 
   const continuationMessages = store.getMessages(chatKeyForBot(parent.id), 50).filter((message) => message.meta?.jobId === sent.jobId && message.meta?.continuation)
   assert.equal(continuationMessages.length, 1, 'a continuação deve aparecer uma única vez')
   await reloaded.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('limites 0 significam ilimitado de fato', async () => {
@@ -181,7 +181,7 @@ test('limites 0 significam ilimitado de fato', async () => {
   const result = await r.runTurn(b, { prompt: 'sem limite', chatKey: chatKeyForBot(b.id) })
   assert.equal(result.text, 'fim')
   assert.equal(calls, 27, 'o runner deve executar os 26 passos, não parar em 24')
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('bot não consegue ler nem editar state.json/runtime.json de outros bots', async () => {
@@ -198,7 +198,7 @@ test('bot não consegue ler nem editar state.json/runtime.json de outros bots', 
   assert.equal(store.getBot(b.id).limits.maxSteps, 7)
   const write = await r.executeTool(a, tools.get('write'), { path: '/home/king/.dsh/bots/state.json', content: '{}' }, null, 'chat', null)
   assert.equal(write.isError, true)
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('auto aprendizado registra erro, deduplica e injeta no prompt', async () => {
@@ -229,7 +229,7 @@ test('auto aprendizado registra erro, deduplica e injeta no prompt', async () =>
   assert.equal(memories.filter((m) => m.source === 'auto-learn').length, 1, 'erro repetido não deve criar memória duplicada')
   assert.ok(memories.find((m) => m.source === 'auto-learn').hits >= 2)
   assert.ok(durable.listEvents({ limit: 200 }).some((event) => event.type === 'memory.auto_learn'))
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('auto aprendizado desligado não registra nada', async () => {
@@ -243,7 +243,7 @@ test('auto aprendizado desligado não registra nada', async () => {
   const r = runner(store, durable, ctx)
   await r.runTurn(b, { prompt: 'teste', chatKey: chatKeyForBot(b.id) })
   assert.equal(store.getMemories(b.id).filter((m) => m.source === 'auto-learn').length, 0)
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('conversa durante execução responde sem reiniciar e registra orientação', async () => {
@@ -278,7 +278,7 @@ test('conversa durante execução responde sem reiniciar e registra orientação
   assert.equal(r.getExecution(b.id).executionId, turnId)
   r.stopTurn(b.id)
   await running
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('estado de execução e heartbeat sobrevivem a novo load e detectam travamento', async () => {
@@ -295,7 +295,7 @@ test('estado de execução e heartbeat sobrevivem a novo load e detectam travame
   assert.ok(active.activity?.heartbeatAt)
   const r2 = runner(store, reloaded, echoCtx())
   assert.equal(r2.getExecution(b.id).stale, true)
-  await reloaded.close(); await fs.rm(root, { recursive: true, force: true })
+  await reloaded.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('falha da conversa cai em resposta real de status e não derruba a tarefa', async () => {
@@ -320,7 +320,7 @@ test('falha da conversa cai em resposta real de status e não derruba a tarefa',
   assert.ok(store.state.audit.some((entry) => entry.kind === 'conversation-error'))
   r.stopTurn(b.id)
   await running
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('send_file anexa o vídeo diretamente na conversa', async () => {
@@ -337,7 +337,7 @@ test('send_file anexa o vídeo diretamente na conversa', async () => {
   assert.equal(messages[0].attachments[0].mediaType, 'video/mp4')
   assert.match(messages[0].attachments[0].url, /^\/bots-api\/uploads\//)
   assert.equal(messages[0].text, 'Pronto')
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('chat_reply fala no meio da tarefa e status_update muda o status real', async () => {
@@ -357,7 +357,7 @@ test('chat_reply fala no meio da tarefa e status_update muda o status real', asy
   const status = await r.executeTool(b, tools.get('status_update'), { text: 'Lendo o arquivo' }, null, 'direct', null, turn.id, 'call-status', chatKeyForBot(b.id))
   assert.equal(status.isError, false)
   assert.equal(durable.getTurn(turn.id).activity.label, 'Lendo o arquivo')
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('“pare tudo” cancela a execução e não vira orientação', async () => {
@@ -383,7 +383,7 @@ test('“pare tudo” cancela a execução e não vira orientação', async () =
   assert.match(answer.text, /parei tudo/i)
   assert.equal(durable.getTurn(turnId).guidance.length, 0)
   await running
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('write_many grava 10 arquivos em uma chamada e run_script gera arquivo', async () => {
@@ -399,7 +399,7 @@ test('write_many grava 10 arquivos em uma chamada e run_script gera arquivo', as
   const script = await r.executeTool(b, tools.get('run_script'), { language:'bash', script:'mkdir -p gerado && printf "ok" > gerado/a.txt' }, null, 'direct', null)
   assert.equal(script.isError, false)
   assert.match(script.content[0].text, /gerado\/a\.txt/)
-  await durable.close(); await fs.rm(root, { recursive: true, force: true })
+  await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('soft cap encerra com marcador e grava métrica', async () => {

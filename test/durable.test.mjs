@@ -85,7 +85,7 @@ test('turn executa, grava trace/turnId e conclui no journal', async () => {
   assert.equal(turn.status, 'completed')
   assert.ok(turn.trace?.steps?.some((step) => step.type === 'tool'))
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('interbot retorna jobId, conclui por job e não exige polling do agente', async () => {
@@ -110,7 +110,7 @@ test('interbot retorna jobId, conclui por job e não exige polling do agente', a
   assert.equal(job.result, 'resposta do job')
   assert.equal(durable.getJob(sent.jobId).status, 'completed')
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('aprovação é persistida e atualizada', async () => {
@@ -127,7 +127,7 @@ test('aprovação é persistida e atualizada', async () => {
   const after = durable.getApproval(before[0].id)
   assert.equal(after.status, 'approved')
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('turno interrompido por unload deixa checkpoint e é retomado pelo próximo runner', async () => {
@@ -182,7 +182,7 @@ test('turno interrompido por unload deixa checkpoint e é retomado pelo próximo
   assert.ok(completed, 'turno deveria ser retomado e concluído')
   assert.match(completed.result ?? '', /resumed-/)
   await recoveredDurable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('stop cancela o turno ativo e os turnos ainda na fila', async () => {
@@ -218,7 +218,7 @@ test('stop cancela o turno ativo e os turnos ainda na fila', async () => {
   const cancelled = durable.listTurns({ botId: bot.id, status: 'cancelled' })
   assert.equal(cancelled.length, 2, 'turno ativo e turno em fila devem ser cancelados')
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('duas execuções simultâneas de bots diferentes não misturam estados', async () => {
@@ -246,7 +246,7 @@ test('duas execuções simultâneas de bots diferentes não misturam estados', a
   assert.equal(durable.listTurns({ botId: a.id, status: 'completed' }).length, 1)
   assert.equal(durable.listTurns({ botId: b.id, status: 'completed' }).length, 1)
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('unload preserva turno em fila e recupera os dois no próximo boot', async () => {
@@ -288,7 +288,7 @@ test('unload preserva turno em fila e recupera os dois no próximo boot', async 
   const turns = recoveredDurable.listTurns({ botId: bot.id, limit: 5 })
   assert.equal(turns.filter((turn) => turn.status === 'completed').length, 2)
   await recoveredDurable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('cancelJob cancela o turno dependente', async () => {
@@ -320,7 +320,7 @@ test('cancelJob cancela o turno dependente', async () => {
   const turns = durable.listTurns({ botId: to.id, limit: 3 })
   assert.ok(turns.some((turn) => ['cancelled', 'failed', 'interrupted'].includes(turn.status)))
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('approval timeout deixa registro durável', async () => {
@@ -333,7 +333,7 @@ test('approval timeout deixa registro durável', async () => {
   assert.equal(approval.status, 'denied')
   assert.match(approval.result, /timeout/)
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('aprovação continua no journal depois de um novo load', async () => {
@@ -350,7 +350,7 @@ test('aprovação continua no journal depois de um novo load', async () => {
   queue.resolve(id, false)
   await pending
   await reloaded.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('fila por bot tem limite explícito e não cresce sem controle', async () => {
@@ -370,7 +370,7 @@ test('fila por bot tem limite explícito e não cresce sem controle', async () =
   runner.stopTurn(bot.id)
   await Promise.all([active, queued])
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('interrupção durante ferramenta não auto-retoma efeito incerto', async () => {
@@ -405,7 +405,7 @@ test('interrupção durante ferramenta não auto-retoma efeito incerto', async (
   assert.equal(turn.status, 'interrupted')
   assert.match(turn.error ?? '', /inseguro|revis/i)
   await reloaded.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('mesmo toolCallId não executa efeito duas vezes', async () => {
@@ -438,7 +438,7 @@ test('mesmo toolCallId não executa efeito duas vezes', async () => {
   const toolEvents = durable.listEvents({ turnId: turn.id, limit: 100 }).filter((event) => event.type === 'tool.result')
   assert.equal(toolEvents.length, 1, 'a segunda chamada com o mesmo callId deve usar cache')
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('aprovação pendente é restaurada e reutilizada sem duplicar pedido', async () => {
@@ -463,7 +463,7 @@ test('aprovação pendente é restaurada e reutilizada sem duplicar pedido', asy
   first.resolve(approvalId, true)
   assert.equal(await pending, true)
   await reloaded.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 test('conclusão de job retoma automaticamente o bot que delegou', async () => {
@@ -506,5 +506,5 @@ test('conclusão de job retoma automaticamente o bot que delegou', async () => {
   assert.ok(parentMessages.some((message) => /continuado/.test(message.text)), 'mensagem de continuação deve aparecer no chat pai')
   assert.ok(durable.listEvents({ jobId: sent.jobId, limit: 100 }).some((event) => event.type === 'job.continuation_completed'))
   await durable.close()
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })

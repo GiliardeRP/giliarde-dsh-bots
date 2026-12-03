@@ -477,6 +477,16 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
   }
 
+  async drainOutbox(botId = null) {
+    const outbox = await this.ensureOutbox()
+    const inbox = await this.ensureInbox()
+    for (const event of outbox.pending()) {
+      if (botId && event.botId !== botId) continue
+      await inbox.enqueue({ botId: event.botId, kind: event.type, payload: event.payload, dedupeKey: event.dedupeKey })
+      await outbox.delivered(event.id)
+    }
+  }
+
   async ensureOutbox() { if (!this.outboxLoaded) { await this.outbox.load(); this.outboxLoaded = true } return this.outbox }
 
   async ensureInbox() { if (!this.inboxLoaded) { await this.inbox.load(); this.inboxLoaded = true } return this.inbox }
@@ -1312,8 +1322,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
-        void this.ensureOutbox().then((outbox) => outbox.enqueue({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id }, dedupeKey: `${job.id}:completed` })).catch(() => {})
-        void this.ensureInbox().then((inbox) => inbox.enqueue({ botId: fromBot.id, kind: 'job.completed', payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })).catch(() => {})
+        try {
+          const outbox = await this.ensureOutbox()
+          await outbox.enqueue({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })
+          await this.drainOutbox(fromBot.id)
+        } catch {}
         const record = this.store.addInterbot({
           jobId: job.id,
           fromBotId: toBot.id,
@@ -1340,7 +1353,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         completedAt: now()
       })
       this.recordEvent(cancelled ? 'job.cancelled' : 'job.failed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { error: truncate(message, 500) } })
-      void this.ensureInbox().then((inbox) => inbox.enqueue({ botId: fromBot.id, kind: cancelled ? 'job.cancelled' : 'job.failed', payload: { jobId: job.id, error: truncate(message, 500) }, dedupeKey: `${job.id}:${cancelled ? 'cancelled' : 'failed'}` })).catch(() => {})
+      try {
+        const outbox = await this.ensureOutbox()
+        await outbox.enqueue({ type: cancelled ? 'job.cancelled' : 'job.failed', botId: fromBot.id, payload: { jobId: job.id, error: truncate(message, 500) }, dedupeKey: `${job.id}:${cancelled ? 'cancelled' : 'failed'}` })
+        await this.drainOutbox(fromBot.id)
+      } catch {}
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       throw error
     } finally {
