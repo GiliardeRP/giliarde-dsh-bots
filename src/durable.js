@@ -243,9 +243,9 @@ export class DurableRuntime {
     return turns.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
   }
 
-  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false, autoContinue = false, depth = 1 }) {
+  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false, autoContinue = false, depth = 1, id = null }) {
     const job = {
-      id: uid('job'),
+      id: id ?? uid('job'),
       fromBotId,
       fromName,
       toBotId,

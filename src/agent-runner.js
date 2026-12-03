@@ -55,6 +55,8 @@ export class BotRunner {
     this.jobControllers = new Map()
     this.chatChains = new Map()
     this.jobSignals = new Map()
+    this.jobRegistry = new JobRegistry(store.rootDir)
+    this.jobRegistryLoaded = false
     this.leases = new Map()
     this.artifacts = new Map()
     this.controllers = new Map()
@@ -450,6 +452,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       forceResume: force
     })
   }
+
+  async ensureJobRegistry() { if (!this.jobRegistryLoaded) { await this.jobRegistry.load(); this.jobRegistryLoaded = true } return this.jobRegistry }
 
   async recover() {
     if (!this.durable) return 0
@@ -1175,6 +1179,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       autoContinue: autoContinue ?? !wait,
       depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
+    try {
+      const registry = await this.ensureJobRegistry()
+      await registry.create({ id: job.id, fromBotId: fromBot.id, toBotId: toBot.id, text, etapa: 'generico', tentativa: chainDepth, timeoutS: 600 })
+    } catch {}
     const message = this.store.addInterbot({
       jobId: job.id,
       fromBotId: fromBot.id,
@@ -1219,6 +1227,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const depth = (this.interbotDepth.get(toBot.id) ?? 0) + 1
     this.interbotDepth.set(toBot.id, depth)
     this.durable?.updateJob(job.id, { status: 'running', startedAt: now() })
+    try { await this.jobRegistry.transition(job.id, 'delivered'); await this.jobRegistry.transition(job.id, 'running') } catch {}
     this.recordEvent('job.started', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId })
     try {
       const prompt = `[MENSAGEM DIRETA DE BOT — fora de grupo]\nDe: ${fromBot.name} (bot)\nPara: ${toBot.name}\n\n${text}\n\nResponda à mensagem acima de forma curta. Se precisar de um dado que só ${fromBot.name} tem, peça de volta com send_bot_message.`
@@ -1233,6 +1242,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       const reply = String(result.text ?? '').trim()
       if (reply) {
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, completedAt: now() })
+        try { await this.jobRegistry.transition(job.id, 'completed', { result: reply }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
         const record = this.store.addInterbot({
           jobId: job.id,

@@ -26,3 +26,19 @@ test('harness conta jobs por estado sem alterar o fluxo', async () => {
   assert.equal(metrics.jobs.byStatus.queued, 1)
   await h.cleanup()
 })
+
+test('registry espelha ciclo do job executado pelo runner', async () => {
+  const h = await makeHarness()
+  const parent = await h.addBot('Parent')
+  const worker = await h.addBot('Worker')
+  h.responses.push({ text: 'entrega', toolCalls: [] })
+  const result = await h.runner.sendInterbot(parent, worker, 'faça', { wait: false, autoContinue: false })
+  assert.ok(result.jobId)
+  for (let i = 0; i < 100; i += 1) {
+    if (h.durable.getJob(result.jobId)?.status === 'completed') break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const registry = await h.runner.ensureJobRegistry()
+  assert.equal(registry.get(result.jobId)?.status, 'completed')
+  await h.cleanup()
+})
