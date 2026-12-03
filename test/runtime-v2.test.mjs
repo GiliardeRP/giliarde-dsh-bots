@@ -96,3 +96,18 @@ test('T17/T23 inbox acorda bot ocioso e confirma entrega', async () => {
   assert.equal((await h.runner.ensureInbox()).pending(bot.id).length, 0)
   await h.cleanup()
 })
+
+test('T19/T20 inbox agrupa eventos e recupera pendências após reload', async () => {
+  const h = await makeHarness()
+  const bot = await h.addBot('Batch')
+  const inbox = await h.runner.ensureInbox()
+  await inbox.enqueue({ botId: bot.id, kind: 'job.completed', payload: { jobId: 'a' }, dedupeKey: 'a:completed' })
+  await inbox.enqueue({ botId: bot.id, kind: 'job.completed', payload: { jobId: 'b' }, dedupeKey: 'b:completed' })
+  const reloaded = await new (await import('../src/inbox.js')).InboxStore(h.root).load()
+  assert.equal(reloaded.pending(bot.id).length, 2)
+  h.responses.push({ text: 'lote', toolCalls: [] })
+  assert.equal(await h.runner.dispatchInbox(bot.id), true)
+  assert.equal((await h.runner.ensureInbox()).pending(bot.id).length, 0)
+  assert.equal(h.calls.length, 1)
+  await h.cleanup()
+})
