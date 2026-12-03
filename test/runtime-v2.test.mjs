@@ -103,7 +103,7 @@ test('T19/T20 inbox agrupa eventos e recupera pendências após reload', async (
   const inbox = await h.runner.ensureInbox()
   await inbox.enqueue({ botId: bot.id, kind: 'job.completed', payload: { jobId: 'a' }, dedupeKey: 'a:completed' })
   await inbox.enqueue({ botId: bot.id, kind: 'job.completed', payload: { jobId: 'b' }, dedupeKey: 'b:completed' })
-  const reloaded = await new (await import('../src/inbox.js')).InboxStore(h.root).load()
+  const { RuntimeDb } = await import('../src/runtime-db.js'); const reloaded = new RuntimeDb(h.root); reloaded.load()
   assert.equal(reloaded.pending(bot.id).length, 2)
   h.responses.push({ text: 'lote', toolCalls: [] })
   assert.equal(await h.runner.dispatchInbox(bot.id), true)

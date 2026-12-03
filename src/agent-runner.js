@@ -7,6 +7,7 @@ import { classifyToolCall } from './policies.js'
 import { JobRegistry } from './job-registry.js'
 import { InboxStore } from './inbox.js'
 import { Outbox } from './outbox.js'
+import { RuntimeDb } from './runtime-db.js'
 import { createComputerTools } from './tools.js'
 import { createBuiltinTools } from './builtin-tools.js'
 
@@ -63,6 +64,7 @@ export class BotRunner {
     this.inboxLoaded = false
     this.outbox = new Outbox(store.rootDir)
     this.outboxLoaded = false
+    this.runtimeDb = new RuntimeDb(store.rootDir)
     this.leases = new Map()
     this.artifacts = new Map()
     this.controllers = new Map()
@@ -480,16 +482,20 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   async drainOutbox(botId = null) {
     const outbox = await this.ensureOutbox()
     const inbox = await this.ensureInbox()
-    for (const event of outbox.pending()) {
-      if (botId && event.botId !== botId) continue
-      await inbox.enqueue({ botId: event.botId, kind: event.type, payload: event.payload, dedupeKey: event.dedupeKey })
-      await outbox.delivered(event.id)
+    const pending = outbox.pendingOutbox ? outbox.pendingOutbox() : outbox.pending()
+    for (const event of pending) {
+      const eventBotId = event.botId ?? event.bot_id
+      if (botId && eventBotId !== botId) continue
+      const botIdForEvent = event.botId ?? event.bot_id
+      const kind = event.type ?? event.kind
+      await inbox.enqueue({ botId: botIdForEvent, kind, payload: event.payload, dedupeKey: event.dedupe_key ?? event.dedupeKey })
+      if (outbox.markOutboxDelivered) outbox.markOutboxDelivered(event.id); else await outbox.delivered(event.id)
     }
   }
 
-  async ensureOutbox() { if (!this.outboxLoaded) { await this.outbox.load(); this.outboxLoaded = true } return this.outbox }
+  async ensureOutbox() { return this.runtimeDb }
 
-  async ensureInbox() { if (!this.inboxLoaded) { await this.inbox.load(); this.inboxLoaded = true } return this.inbox }
+  async ensureInbox() { return this.runtimeDb }
 
   async ensureJobRegistry() { if (!this.jobRegistryLoaded) { await this.jobRegistry.load(); this.jobRegistryLoaded = true } return this.jobRegistry }
 
@@ -1324,7 +1330,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
         try {
           const outbox = await this.ensureOutbox()
-          await outbox.enqueue({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })
+          await outbox.enqueueOutbox({ type: 'job.completed', botId: fromBot.id, payload: { jobId: job.id, toName: toBot.name, result: reply }, dedupeKey: `${job.id}:completed` })
           await this.drainOutbox(fromBot.id)
         } catch {}
         const record = this.store.addInterbot({
