@@ -47,3 +47,14 @@ test('resolver cobre 6 variações e ambiguidade não escolhe arbitrário', () =
   const ambiguous = JobRegistry.resolveAgent('vox', agents)
   assert.ok(ambiguous.candidatos?.length >= 2)
 })
+
+test('migra jobs legados sem perder estado nem duplicar', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-jobs-'))
+  const reg = await new JobRegistry(root).load()
+  const count = await reg.importLegacy([{ id: 'legacy-1', fromBotId: 'a', toBotId: 'b', text: 'x', status: 'completed', result: 'ok', createdAt: 1 }])
+  assert.equal(count, 1)
+  assert.equal((await reg.importLegacy([{ id: 'legacy-1', status: 'failed' }])), 0)
+  assert.equal(reg.get('legacy-1').status, 'completed')
+  assert.equal((await new JobRegistry(root).load()).get('legacy-1').result, 'ok')
+  await fs.rm(root, { recursive: true, force: true })
+})

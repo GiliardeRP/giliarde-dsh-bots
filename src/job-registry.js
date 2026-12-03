@@ -43,6 +43,20 @@ export class JobRegistry {
     this.jobs.set(job.id, job); if (job.idempotencyKey) this.byKey.set(job.idempotencyKey, job.id)
     await this.append({ type: 'job', job }); return { job, duplicated: false }
   }
+  async importLegacy(jobs = []) {
+    if (!this.loaded) await this.load()
+    let imported = 0
+    for (const legacy of jobs) {
+      if (!legacy?.id || this.jobs.has(legacy.id)) continue
+      const job = { ...INITIAL, ...legacy, id: legacy.id, createdAt: legacy.createdAt ?? Date.now(), updatedAt: legacy.updatedAt ?? Date.now() }
+      this.jobs.set(job.id, job)
+      if (job.idempotencyKey) this.byKey.set(job.idempotencyKey, job.id)
+      await this.append({ type: 'job', job })
+      imported += 1
+    }
+    return imported
+  }
+
   get(id) { return this.jobs.get(id) ?? null }
   list(filter = {}) { return [...this.jobs.values()].filter((job) => (!filter.status || job.status === filter.status) && (!filter.projectId || job.projectId === filter.projectId)).sort((a,b) => b.createdAt - a.createdAt) }
   async transition(id, next, patch = {}) {
