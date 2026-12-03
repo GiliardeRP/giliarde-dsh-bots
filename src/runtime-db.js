@@ -14,6 +14,8 @@ export class RuntimeDb {
       CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, dedupe_key TEXT UNIQUE, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER, created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_inbox_pending ON inbox(status, next_attempt_at, created_at);
       CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, type TEXT NOT NULL, bot_id TEXT NOT NULL, payload TEXT NOT NULL, dedupe_key TEXT UNIQUE, status TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS mailbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, bot_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_mailbox_pending ON mailbox(bot_id,status,seq);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, entity_id TEXT, payload TEXT, created_at INTEGER NOT NULL);
     `)
   }
@@ -67,6 +69,18 @@ export class RuntimeDb {
   outboxPending() { return this.pendingOutbox() }
   outboxDelivered(id) { this.markOutboxDelivered(id); return true }
   markOutboxDelivered(id) { this.db.prepare("UPDATE outbox SET status='delivered' WHERE id=?").run(id) }
+  enqueueMailbox({ id = `msg_${randomUUID()}`, botId, kind = 'conversation', payload = {} }) {
+    this.db.prepare("INSERT INTO mailbox(id,bot_id,kind,payload,status,created_at) VALUES(?,?,?,?, 'pending', ?)").run(id, botId, kind, JSON.stringify(payload), Date.now())
+    return this.db.prepare('SELECT * FROM mailbox WHERE id=?').get(id)
+  }
+  pendingMailbox(botId) { return this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND status='pending' ORDER BY seq").all(botId).map((r) => ({ ...r, payload: JSON.parse(r.payload) })) }
+  claimMailbox(botId, limit = 1) {
+    return this.transaction(() => {
+      const rows = this.db.prepare("SELECT * FROM mailbox WHERE bot_id=? AND status='pending' ORDER BY seq LIMIT ?").all(botId, limit)
+      for (const row of rows) this.db.prepare("UPDATE mailbox SET status='running' WHERE seq=?").run(row.seq)
+      return rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) }))
+    })
+  }
   event(type, entityId, payload) { this.db.prepare('INSERT INTO events(type,entity_id,payload,created_at) VALUES(?,?,?,?)').run(type, entityId, JSON.stringify(payload ?? {}), Date.now()) }
   close() { try { this.db.close() } catch {} }
 }
