@@ -36,6 +36,12 @@ function defaults(config = {}) {
     browserCommand: config.browserCommand ?? process.env.DSH_BOTS_BROWSER ?? localChrome,
     turnTimeoutMs: Number(config.turnTimeoutMs) || 600000,
     turnSoftCap: Number(config.turnSoftCap) || 12,
+    legacyStepLimit: config.legacyStepLimit === true,
+    hardMaxSteps: Number(config.hardMaxSteps) || 0,
+    taskBudget: {
+      enabled: config.taskBudget?.enabled !== false,
+      ...(config.taskBudget ?? {})
+    },
     approvalTimeoutMs: Number(config.approvalTimeoutMs) || 300000,
     interbotTimeoutMs: Number(config.interbotTimeoutMs) || 600000,
     toolTimeoutMs: Number(config.toolTimeoutMs) || 120000,
@@ -44,6 +50,7 @@ function defaults(config = {}) {
     fileLockTimeoutMs: Number(config.fileLockTimeoutMs) || 120000,
     maxGroupBotMessages: Number(config.maxGroupBotMessages) || 12,
     maxQueuedTurnsPerBot: Number(config.maxQueuedTurnsPerBot) || 50,
+    maxCommunicationPerTurn: Number(config.maxCommunicationPerTurn) || 20,
     maxConcurrentTurnsPerBot: Number(config.maxConcurrentTurnsPerBot) || 1
   }
 }

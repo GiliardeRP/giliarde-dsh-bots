@@ -168,7 +168,7 @@ test('limites 0 significam ilimitado de fato', async () => {
   const ctx = { llm: { async *stream() {
     calls += 1
     if (calls <= 26) {
-      yield { type: 'block-end', block: { type: 'tool-call', id: `call-${calls}`, name: 'bash', arguments: JSON.stringify({ command: 'true' }) } }
+      yield { type: 'block-end', block: { type: 'tool-call', id: `call-${calls}`, name: 'bash', arguments: JSON.stringify({ command: `echo ${calls}` }) } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
     } else {
       yield { type: 'block-end', block: { type: 'text', text: 'fim' } }
@@ -407,7 +407,7 @@ test('soft cap encerra com marcador e grava métrica', async () => {
   const b = await bot(store, 'Cap')
   let calls=0
   const ctx={llm:{async *stream(){calls++; if(calls<=3){yield {type:'block-end',block:{type:'tool-call',id:`c${calls}`,name:'bash',arguments:JSON.stringify({command:'true'})}};yield {type:'finish',reason:{kind:'tool-calls'}}}else{yield {type:'block-end',block:{type:'text',text:'PRONTO'}};yield {type:'finish',reason:{kind:'stop'}}}}},get(){return null}}
-  const r=runner(store,durable,ctx,{turnSoftCap:3})
+  const r=runner(store,durable,ctx,{turnSoftCap:3,legacyStepLimit:true})
   const result=await r.runTurn(b,{prompt:'x',chatKey:chatKeyForBot(b.id)})
   assert.equal(result.softCapped,true)
   assert.match(result.text,/PRONTO/)

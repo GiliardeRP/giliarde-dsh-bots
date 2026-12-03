@@ -12,6 +12,31 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 - Etapa 6 (`v2.6.0`): log de eventos em SQLite com `seq` monotônico, separação interno/stream, SSE com `id`, replay por `Last-Event-ID` e paginação `after`/`before`/`limit`/`turnId`/`jobId`/`type` em `/bots-api/runtime/events`.
 - Etapa 7 (`v2.7.0`): `read_many` em lote; locks justos por arquivo (`fileLockTimeoutMs`), escrita e edição atômicas por rename; compactação determinística do contexto antigo em `summary`, mantendo os últimos 8 passos.
 - Etapa 8 (`v2.8.0`): ledger persistente de projetos/tarefas/dependências derivado dos jobs interbot; métricas JSON e Prometheus; relatório de auditoria; aba Runtime com projetos, tarefas, dependências e download do relatório.
+- Etapa 9 (`v2.9.0`): orçamento durável por tarefa compartilhado pela árvore de agentes; estimativa adaptativa; extensão automática com progresso e limite absoluto; pausa/retomada em `partial`/`waiting`; hierarquia dinâmica sem papel permanente; detector de estagnação por assinatura/erro; estados `waiting`/`partial`; API e UI de tarefas e orçamento.
+
+## Orçamento por tarefa (v2.9)
+
+Cada turno/job recebe um `taskId`. O nó raiz guarda o orçamento; nós filhos referenciam `rootTaskId` e consomem o mesmo saldo. `task_budgets` e `task_budget_events` são tabelas aditivas no SQLite existente.
+
+O orçamento controla separadamente:
+
+- tokens e tokens de entrada/saída;
+- chamadas de modelo;
+- ferramentas de trabalho (status/chat/get/wait não entram nesse contador);
+- custo estimado (`costPerMillionTokens`, opcional; sem preço configurado, custo é 0);
+- tempo ativo e tempo de espera;
+- tentativas/retomadas;
+- agentes distintos da árvore.
+
+O limite inicial é estimado pela complexidade do prompt, expectativas de artefato e profundidade. Ao cruzar ~82% com progresso comprovado, o runtime amplia tokens/modelos/ferramentas/tempo até o limite absoluto e por no máximo 3 extensões. Custo não é ampliado automaticamente; exige `grant` autorizado. Se não houver extensão, o turno/objetivo fica `partial` (com trabalho) ou `waiting` (sem trabalho), preservando checkpoint e orçamento acumulado. A retomada usa `resumeTurn` após `grant`.
+
+A API expõe `GET /bots-api/runtime/tasks` e `POST /bots-api/runtime/tasks/:id/budget`. A aba Runtime mostra tarefas, papel derivado (coordenador quando tem filhos/agentes, executor caso contrário), consumo, limites, pausa e o botão de ampliação.
+
+O fluxo Ford Fusion é coberto pelo teste T59: uma sequência longa de pesquisa não para em 12 passos, grava o dossiê e só conclui após validar o artefato.
+
+## Ativação
+
+O processo DSH em execução em 03/12/2026 foi carregado em 02/12/2026 04:01 com a versão anterior (1.10.7), antes desta evolução. Portanto as mudanças estão no código e nos testes, mas **não estão ativas no processo atual**. A ativação exige reiniciar o serviço ou recarregar o plugin; isso não foi feito nesta tarefa por segurança. Após a ativação, confirmar a criação de `runtime-v2.db` e consultar `/bots-api/runtime/tasks`.
 
 ## Pendente pós-v2
 - Remover o espelho JSONL de compatibilidade e concluir a migração total do journal para SQLite.
@@ -36,3 +61,6 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 - Eventos internos (`stream=0`) entram no histórico/paginação; somente eventos de stream usam `id` SSE e replay.
 - Prompts, dados e configurações dos agentes não são alterados.
 - JSONL legado permanece como espelho de compatibilidade durante a migração.
+- O orçamento é por tarefa, não por bot: delegar não cria saldo novo. Limites do bot (tokens/hora, timeout) continuam como proteções de segurança independentes.
+- `waiting`/`partial` não são falhas: preservam checkpoint para retomada e não disparam conclusão automática.
+- O detector de estagnação usa assinatura de ferramenta + hash de resultado/erro; não lê palavras da resposta.

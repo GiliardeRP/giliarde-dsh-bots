@@ -554,7 +554,7 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
 
   tools.push({
     name: 'create_bot',
-    description: 'Create a new bot. Only a bot with canManage=true (gestor) can use this. Returns the new bot id/name.',
+    description: 'Create a new bot when the current task needs a new specialist or subordinate. Returns the new bot id/name.',
     parameters: obj({
       name: { type: 'string' },
       description: { type: 'string' },
@@ -562,14 +562,13 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
       computer_use: { type: 'boolean' }
     }, ['name']),
     output: textOutput(),
-    async execute(args) {
-      if (!bot.canManage) throw new Error('este bot não é gestor; ative "Pode gerenciar outros bots" na configuração dele')
+    async execute(args, exec) {
       const created = runner.createManagedBot(bot, {
         name: args.name,
         description: args.description,
         personality: args.personality,
         computerUse: args.computer_use === true
-      })
+      }, { taskId: exec?.taskId ?? null })
       return { text: `Bot criado: ${created.name} (id ${created.id}). Use send_bot_message para falar com ele.` }
     }
   })

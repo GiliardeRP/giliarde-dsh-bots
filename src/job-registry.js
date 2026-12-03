@@ -1,12 +1,14 @@
 import fs from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 
-const STATES = new Set(['queued','delivered','running','needs_input','retry_wait','cancel_requested','failed','timed_out','interrupted','completed','cancelled','rejected'])
+const STATES = new Set(['queued','delivered','running','waiting','partial','needs_input','retry_wait','cancel_requested','failed','timed_out','interrupted','completed','cancelled','rejected'])
 const TERMINAL = new Set(['completed','failed','timed_out','cancelled','rejected'])
 const TRANSITIONS = {
   queued: ['delivered','running','cancelled','rejected'],
   delivered: ['running','cancelled','rejected'],
-  running: ['completed','needs_input','retry_wait','cancel_requested','failed','timed_out','interrupted'],
+  running: ['completed','waiting','partial','needs_input','retry_wait','cancel_requested','failed','timed_out','interrupted'],
+  waiting: ['running','partial','completed','failed','cancelled'],
+  partial: ['running','completed','failed','cancelled'],
   needs_input: ['running','cancelled','failed','timed_out'],
   retry_wait: ['running','cancelled','failed'],
   cancel_requested: ['cancelled','failed'],

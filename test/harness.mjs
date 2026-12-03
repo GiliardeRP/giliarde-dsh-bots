@@ -19,6 +19,7 @@ export async function makeHarness({ config = {} } = {}) {
         calls.push({ system: options.system ?? '', messages: options.messages ?? [] })
         const next = responses.shift() ?? { text: 'ok', toolCalls: [] }
         if (next.text) yield { type: 'block-end', block: { type: 'text', text: next.text } }
+        if (next.usage) yield { type: 'usage', usage: next.usage }
         for (const call of next.toolCalls ?? []) yield { type: 'block-end', block: { type: 'tool-call', id: call.id, name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } }
         yield { type: 'finish', reason: { kind: next.toolCalls?.length ? 'tool-calls' : 'stop' } }
       }

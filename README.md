@@ -20,6 +20,17 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
+## Novidades 2.9
+
+- **orçamento por tarefa** compartilhado por toda a árvore de agentes: tokens, chamadas de modelo, ferramentas de trabalho, custo, tempo ativo/espera, tentativas e agentes;
+- **hierarquia dinâmica**: qualquer agente de uma tarefa pode criar/delegar subordinados dentro do orçamento e do limite de profundidade; não é preciso ser “gestor” permanente;
+- **estimativa adaptativa** por complexidade, com extensão automática limitada quando há progresso comprovado;
+- **pausa em `partial`/`waiting`** quando o orçamento acaba, preservando checkpoint para retomada; custo financeiro não é ampliado sem decisão humana;
+- **detector de estagnação** por assinatura de ferramenta, hash de resultado e repetição de erros — sem depender de palavras da resposta;
+- **entrega validada**: `PENDENTE`/`PARCIAL` não marca job/tarefa como concluído; artefatos esperados são verificados;
+- **painel Runtime** com tarefas, papel derivado, consumo, limites, pausa e ampliação de orçamento;
+- **API**: `GET /bots-api/runtime/tasks` e `POST /bots-api/runtime/tasks/:id/budget`.
+
 ## Novidades 1.9.2
 
 - **run_script**: gera/edita vários arquivos em uma chamada, com saída enxuta e lista de alterações;
@@ -124,7 +135,7 @@ Primitivas novas:
 - `write_many` — mapa de arquivos, validação `.js/.py/.json` e gravação atômica;
 - leituras replay-safe independentes podem rodar em paralelo.
 
-O runner grava `~/.dsh/bots/metricas.jsonl` com `turnId`, passos, duração, tokens, arquivos tocados e nível usado (0 a 3). O soft cap padrão é **12 turnos**, configurável por `turnSoftCap`; `maxSteps=0` continua ilimitado.
+O runner grava `~/.dsh/bots/metricas.jsonl` com `turnId`, passos, duração, tokens, arquivos tocados e nível usado (0 a 3). O controle principal agora é o **orçamento por tarefa** (tokens, chamadas de modelo, ferramentas, custo, tempo ativo/espera, tentativas e agentes). O contador de passos permanece apenas como métrica e proteção secundária opcional (`hardMaxSteps`); `legacyStepLimit: true` restaura o soft cap antigo para compatibilidade.
 
 ## Runtime durável
 
@@ -152,13 +163,16 @@ Ferramentas novas:
 Limites efetivos:
 
 - turno: `bot.turnTimeoutMs` ou `turnTimeoutMs` (10–1800 s);
-- `maxSteps`: 0 = ilimitado; valores positivos são limitados a 200;
+- orçamento por tarefa: `taskBudget` (tokens, modelos, ferramentas, custo, tempo, agentes), com extensão automática limitada e concessão manual;
+- `maxSteps`/`hardMaxSteps`: proteção secundária opcional; não interrompe tarefas por padrão;
+- `legacyStepLimit` + `turnSoftCap`: compatibilidade explícita com o controle antigo;
 - tokens/hora e tokens/dia: 0 = ilimitado;
 - bash/tool: `toolTimeoutMs` (máx. 600 s);
 - aprovação: segue o deadline do turno + 60 s de margem;
 - interbot aguardando: `interbotTimeoutMs`;
 - fila por bot: `maxQueuedTurnsPerBot` (padrão 50);
 - concorrência por bot: `maxConcurrentTurnsPerBot` (padrão 1; use 2+ para rodar turnos do mesmo agente em paralelo);
+- atualizações de status/chat: `maxCommunicationPerTurn` (padrão 20; não entram no orçamento de ferramentas);
 - lock do desktop: `lockWaitTimeoutMs`;
 - lock de arquivo: `fileLockTimeoutMs` (padrão 120 s).
 

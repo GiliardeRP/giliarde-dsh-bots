@@ -9,6 +9,7 @@ import { JobRegistry } from './job-registry.js'
 import { InboxStore } from './inbox.js'
 import { Outbox } from './outbox.js'
 import { RuntimeDb } from './runtime-db.js'
+import { TaskBudgetManager, BudgetPausedError, StagnationError } from './task-budget.js'
 import { createComputerTools } from './tools.js'
 import { createBuiltinTools } from './builtin-tools.js'
 
@@ -68,6 +69,7 @@ export class BotRunner {
     this.outbox = new Outbox(store.rootDir)
     this.outboxLoaded = false
     this.runtimeDb = new RuntimeDb(store.rootDir)
+    this.taskBudget = new TaskBudgetManager({ runtimeDb: this.runtimeDb, config: this.config, logger })
     this.leases = new Map()
     this.artifacts = new Map()
     this.controllers = new Map()
@@ -81,6 +83,8 @@ export class BotRunner {
     this.startedTurns = 0
     this.completedTurns = 0
     this.failedTurns = 0
+    this.partialTurns = 0
+    this.commCalls = new Map()
     this.watchdog.unref?.()
   }
 
@@ -90,9 +94,10 @@ export class BotRunner {
     for (const job of jobs) byStatus[job.status] = (byStatus[job.status] ?? 0) + 1
     return {
       at: now(),
-      turns: { started: this.startedTurns, completed: this.completedTurns, failed: this.failedTurns },
+      turns: { started: this.startedTurns, completed: this.completedTurns, failed: this.failedTurns, partial: this.partialTurns },
       queues: Object.fromEntries([...this.queues].map(([botId, queue]) => [botId, queue.length])),
-      jobs: { total: jobs.length, byStatus }
+      jobs: { total: jobs.length, byStatus },
+      budgets: this.taskBudget.summary()
     }
   }
 
@@ -279,6 +284,14 @@ export class BotRunner {
     }
   }
 
+  budgetBlock(turn) {
+    const task = turn?.taskId ? this.taskBudget.get(turn.taskId) : null
+    if (!task) return ''
+    const usage = task.usage ?? {}
+    const budget = task.budget ?? {}
+    return `\n\nORÇAMENTO DA TAREFA (${task.taskId}): tokens ${usage.tokens ?? 0}/${budget.tokens ?? '∞'}, chamadas de modelo ${usage.modelCalls ?? 0}/${budget.modelCalls ?? '∞'}, ferramentas de trabalho ${usage.toolCalls ?? 0}/${budget.toolCalls ?? '∞'}, agentes ${usage.agents ?? 0}/${budget.agents ?? '∞'}, tempo ativo ${Math.round((usage.activeMs ?? 0)/1000)}s. Comunicação/status não consome o orçamento de ferramentas. Preserve progresso e entregáveis; se o orçamento apertar, priorize concluir/gravar o que já existe.`
+  }
+
   systemPrompt(bot, kind, groupId, turn = null) {
     const allMemories = this.store.getMemories(bot.id, turn ? { threadId: turn.threadId, taskId: turn.jobId } : null)
     const manualMemories = allMemories.filter((item) => item.source !== 'auto-learn').slice(-15)
@@ -400,12 +413,29 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   }
 
   async executeTool(bot, tool, args, signal, kind, groupId, turnId = null, toolCallId = null, chatKey = null) {
+    const turn = turnId ? this.durable?.getTurn(turnId) : null
+    const taskId = turn?.taskId ?? null
+    const communication = ['status_update', 'chat_reply', 'get_bot_job', 'wait_bot_job'].includes(tool.name)
+    const waiting = tool.name === 'wait_bot_job'
+    if (communication && turnId) {
+      const count = (this.commCalls.get(turnId) ?? 0) + 1
+      this.commCalls.set(turnId, count)
+      const maxComm = Math.max(1, Number(this.config.maxCommunicationPerTurn) || 20)
+      if (count > maxComm) return { content: [{ type: 'text', text: `Proteção contra spam: máximo de ${maxComm} atualizações por turno. Continue o trabalho com ferramentas de trabalho.` }], isError: true }
+    }
+    if (taskId && !communication) {
+      const check = this.taskBudget.check(taskId, { toolCalls: 1 })
+      if (!check.allowed) {
+        const extended = this.taskBudget.maybeExtend(taskId, { progress: (this.taskBudget.get(taskId)?.progress?.units ?? 0) > 0, reason: check.reason })
+        if (!extended) throw new BudgetPausedError(`orçamento de ferramentas esgotado: ${check.reason}`, { taskId, ...check })
+        this.emit({ type: 'budget.extended', taskId, budget: extended })
+      }
+    }
     const blocked = this.permissionDenied(bot, tool.name, args)
     if (blocked) return { content: [{ type: 'text', text: blocked }], isError: true }
     const risk = classifyToolCall(tool.name, args)
     if (risk && bot.permissionLevel !== 'root') {
       if (turnId) this.activity(this.durable?.getTurn(turnId), { phase: 'approval', label: 'Esperando você aprovar', detail: `${tool.name}: ${risk}`, tool: tool.name })
-      const turn = turnId ? this.durable?.getTurn(turnId) : null
       const approved = await this.confirmations.request({
         bot, groupId, tool: tool.name, args, reason: risk, signal, turnId, toolCallId,
         threadId: turn?.threadId ?? null,
@@ -416,8 +446,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
     let value
     let isError = false
+    const toolStartedAt = now()
     try {
-      value = await tool.execute(args, { signal, turnId, toolCallId, chatKey, groupId })
+      value = await tool.execute(args, { signal, turnId, toolCallId, chatKey, groupId, taskId })
     } catch (error) {
       isError = true
       value = { text: `Erro em ${tool.name}: ${error instanceof Error ? error.message : String(error)}` }
@@ -429,6 +460,48 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       content = [{ type: 'text', text: String(value?.text ?? '') }]
     }
     if (!Array.isArray(content) || content.length === 0) content = [{ type: 'text', text: '(sem saída)' }]
+    if (taskId) {
+      const durationMs = Math.max(0, now() - toolStartedAt)
+      if (waiting) {
+        const waitBudget = this.taskBudget.recordWait(taskId, durationMs)
+        if (!waitBudget.allowed) throw new BudgetPausedError('orçamento de espera esgotado', { taskId, ...waitBudget })
+      } else {
+        const toolBudget = this.taskBudget.recordTool(taskId, { count: communication ? 0 : 1, durationMs, communication })
+        if (!toolBudget.allowed && !communication) throw new BudgetPausedError('orçamento de tempo/ferramenta esgotado', { taskId, ...toolBudget })
+      }
+      if (!communication) {
+        const text = contentText(content)
+        const resultHash = createHash('sha1').update(`${tool.name}|${text.slice(0, 4000)}`).digest('hex').slice(0, 16)
+        const signature = `${tool.name}:${createHash('sha1').update(JSON.stringify(args ?? {})).digest('hex').slice(0, 12)}`
+        const artifact = !isError && ['write', 'write_many', 'edit', 'run_script', 'send_file'].includes(tool.name)
+        if (artifact && turn?.threadId) {
+          const files = []
+          if (tool.name === 'write_many' && args.files && typeof args.files === 'object') {
+            for (const [relative, content] of Object.entries(args.files)) files.push([relative, Buffer.byteLength(String(content ?? ''))])
+          } else if (args.path) {
+            files.push([String(args.path), tool.name === 'write' ? Buffer.byteLength(String(args.content ?? '')) : 0])
+          }
+          for (const [relative, bytes] of files) {
+            try {
+              this.runtimeDb.registerArtifact({
+                id: `file:${turn.id}:${relative}`,
+                turnId: turn.id,
+                threadId: turn.threadId,
+                jobId: turn.jobId,
+                kind: 'file',
+                path: relative,
+                name: path.basename(relative),
+                bytes
+              })
+            } catch {}
+          }
+        }
+        const observed = this.taskBudget.observeTool(taskId, { signature, resultHash, isError, artifact, durationMs })
+        const outcome = isError ? 'failed' : observed.useful ? 'progress' : 'no_progress'
+        this.recordEvent('tool.outcome', { turnId, jobId: turn?.jobId ?? null, data: { tool: tool.name, toolCallId, outcome, useful: observed.useful, artifact, durationMs, taskId } })
+        if (observed.stagnant) throw new StagnationError('estagnação detectada: repetição improdutiva de ferramenta/resultado', { taskId, ...observed })
+      }
+    }
     this.store.addAudit({
       kind: 'tool',
       botId: bot.id,
@@ -444,15 +517,17 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     return { content, isError, value }
   }
 
-  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, threadId = null, signal = null, forceResume = false } = {}) {
+  runTurn(bot, { prompt, groupId = null, chatKey = null, kind = 'chat', disableInterbot = false, turnId = null, parentTurnId = null, jobId = null, threadId = null, taskId = null, signal = null, forceResume = false } = {}) {
     const existing = turnId ? this.durable?.getTurn(turnId) : null
     const parentTurn = parentTurnId ? this.durable?.getTurn(parentTurnId) : null
+    const job = jobId ? this.durable?.getJob(jobId) : null
     const resolvedThreadId = threadId
       || parentTurn?.threadId
       || (groupId ? `group:${groupId}` : null)
       || chatKey
       || (jobId ? `job:${jobId}` : null)
       || `bot:${bot.id}`
+    const resolvedTaskId = taskId || turnId && this.durable?.getTurn(turnId)?.taskId || parentTurn?.taskId || job?.taskId || `task:${turnId ?? Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const run = existing ?? this.durable?.createTurn({
       botId: bot.id,
       parentTurnId,
@@ -461,22 +536,43 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       kind,
       chatKey,
       threadId: resolvedThreadId,
+      taskId: resolvedTaskId,
       prompt,
       meta: { disableInterbot }
     }) ?? {
       id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      botId: bot.id, threadId: resolvedThreadId, prompt, status: 'queued', checkpoint: null
+      botId: bot.id, threadId: resolvedThreadId, taskId: resolvedTaskId, prompt, status: 'queued', checkpoint: null
     }
-    if (existing && !existing.threadId) this.durable?.updateTurn(existing.id, { threadId: resolvedThreadId })
+    const effectiveTaskId = run.taskId || resolvedTaskId
+    if (existing && (!existing.threadId || !existing.taskId)) this.durable?.updateTurn(existing.id, { threadId: resolvedThreadId, taskId: effectiveTaskId })
+    const parentTaskId = parentTurn?.taskId ?? (job?.parentTaskId ?? null)
+    this.taskBudget.ensureTask({
+      taskId: effectiveTaskId,
+      parentTaskId: parentTaskId && parentTaskId !== effectiveTaskId ? parentTaskId : null,
+      botId: bot.id,
+      jobId,
+      threadId: resolvedThreadId,
+      objective: prompt ?? run.prompt ?? '',
+      expects: job?.expects ?? []
+    })
+    this.taskBudget.registerAgent(effectiveTaskId, bot.id)
+    this.taskBudget.updateData(effectiveTaskId, {
+      lastPrompt: String(prompt ?? run.prompt ?? '').slice(0, 4000),
+      lastTurnId: run.id,
+      lastJobId: jobId,
+      lastThreadId: resolvedThreadId,
+      expects: job?.expects ?? this.taskBudget.get(effectiveTaskId)?.data?.expects ?? []
+    })
     if (!existing) {
       this.startedTurns += 1
       this.recordEvent('turn.queued', { turnId: run.id, jobId: run.jobId, data: { botId: bot.id, kind, parentTurnId: run.parentTurnId, groupId } })
       void this.durable?.flush()
     }
-    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId, threadId: run.threadId ?? resolvedThreadId, forceResume }
+    const options = { prompt: prompt ?? run.prompt ?? '', groupId, chatKey, kind, disableInterbot, signal, parentTurnId, jobId, threadId: run.threadId ?? resolvedThreadId, taskId: effectiveTaskId, forceResume }
     const existingQueue = this.queues.get(bot.id) ?? []
     if (existingQueue.length >= (Number(this.config.maxQueuedTurnsPerBot) || 50)) {
       this.durable?.updateTurn(run.id, { status: 'failed', error: 'fila do bot cheia', endedAt: now() })
+      if (effectiveTaskId) this.taskBudget.status(effectiveTaskId, 'failed', { data: { error: 'fila do bot cheia' } })
       return Promise.reject(new Error('fila do bot cheia'))
     }
     const promise = new Promise((resolve, reject) => {
@@ -551,7 +647,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     } else {
       try {
         const result = await this.runTurnInternal(bot, options, durableRun)
-        this.completedTurns += 1
+        if (result?.partial || result?.waiting) this.partialTurns += 1
+        else this.completedTurns += 1
         resolve(result)
       } catch (error) {
         const current = this.durable?.getTurn(durableRun.id)
@@ -591,7 +688,11 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       if (!turn.checkpoint.pendingTool) throw new Error('checkpoint sem ferramenta pendente')
     }
     this.durable.updateTurn(turn.id, { status: 'queued', error: null, cancelReason: null, deadlineAt: null })
-    this.durable.appendEvent({ type: 'turn.resume', turnId: turn.id, data: { force, phase: turn.checkpoint?.phase ?? null } })
+    if (turn.taskId) {
+      this.taskBudget.resume(turn.taskId)
+      this.taskBudget.recordAttempt(turn.taskId)
+    }
+    this.durable.appendEvent({ type: 'turn.resume', turnId: turn.id, data: { force, phase: turn.checkpoint?.phase ?? null, taskId: turn.taskId ?? null } })
     return this.runTurn(bot, {
       prompt: turn.prompt,
       groupId: turn.groupId,
@@ -601,6 +702,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       parentTurnId: turn.parentTurnId,
       jobId: turn.jobId,
       threadId: turn.threadId,
+      taskId: turn.taskId,
       forceResume: force
     })
   }
@@ -758,6 +860,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       stale: active.status === 'running' && !waiting && now() - Number(heartbeatAt) > (Number(this.config.executionStaleMs) || 120000),
       step: active.step ?? 0,
       queued: active.status === 'queued',
+      task: active.taskId ? this.taskBudget.snapshot(active.taskId) : null,
       jobs
     }
   }
@@ -803,7 +906,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   async waitJob(jobId, { timeoutMs = 300000, signal = null } = {}) {
     const job = this.getJob(jobId)
     if (!job) throw new Error(`job não encontrado: ${jobId}`)
-    if (['completed', 'failed', 'cancelled', 'interrupted'].includes(job.status)) return job
+    if (['completed', 'failed', 'cancelled', 'interrupted', 'partial', 'waiting'].includes(job.status)) return job
     const promise = this.jobPromises.get(jobId)
     if (!promise) return this.getJob(jobId)
     if (signal?.aborted) throw signal.reason ?? new Error('cancelado')
@@ -845,6 +948,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         } catch {}
       })()
     }
+    const taskId = job.taskId ?? this.getJob(jobId)?.taskId
+    if (taskId) this.taskBudget.cancelTree(taskId, reason)
     const controller = this.jobControllers.get(jobId)
     try { controller?.abort(new Error(reason)) } catch {}
     this.jobControllers.delete(jobId)
@@ -863,6 +968,8 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     const turn = run ?? this.durable?.getTurn(run?.id)
     if (!turn) throw new Error('execução sem journal')
     const checkpoint = turn.checkpoint ?? null
+    const taskId = turn.taskId ?? null
+    if (taskId) this.taskBudget.status(taskId, 'running')
     const timeoutMs = Math.max(10000, Math.min(1800000, Number(bot.turnTimeoutMs) || this.config.turnTimeoutMs || DEFAULT_TIMEOUT_MS))
     const deadlineAt = Number(turn.deadlineAt) || (now() + timeoutMs)
     const controller = new AbortController()
@@ -899,14 +1006,16 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     let traceErrors = Number(checkpoint?.trace?.errors) || 0
     let lastCallUsage = checkpoint?.trace?.contextTokens ? { inputTokens: 0, outputTokens: 0, totalTokens: checkpoint.trace.contextTokens } : { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     const configuredSteps = Number(bot.limits.maxSteps)
-    // 0 é uma escolha explícita de "sem limite de passos". O timeout do turno
-    // continua sendo a proteção contra execuções infinitas.
-    const maxSteps = configuredSteps === 0 ? Infinity : Math.max(1, Math.min(200, configuredSteps || 24))
+    // Passos deixaram de ser o orçamento principal. O limite legado só atua
+    // quando explicitamente habilitado; hardMaxSteps é uma proteção secundária.
+    const hardMaxSteps = Number(this.config.hardMaxSteps) || 0
+    const maxSteps = hardMaxSteps > 0 ? Math.max(1, Math.min(2000, hardMaxSteps)) : Infinity
     const stepLimitLabel = maxSteps === Infinity ? '∞' : String(maxSteps)
-    // maxSteps=0 é um contrato explícito de "sem limite"; o soft cap só se
-    // aplica quando o bot tem um máximo positivo.
-    const softCap = configuredSteps === 0 ? Infinity : Math.max(1, Number(this.config.turnSoftCap) || 12)
+    const softCap = this.config.legacyStepLimit === true && configuredSteps !== 0
+      ? Math.max(1, Number(this.config.turnSoftCap) || 12)
+      : Infinity
     let softCapped = false
+    let stagnationRecovered = false
     let messages = []
     const saveCheckpoint = (phase = 'between_steps', pendingTool = null, extra = {}) => {
       this.durable?.checkpointTurn(turn.id, {
@@ -969,6 +1078,14 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         }
       }
       while (steps < maxSteps) {
+        if (taskId) {
+          const modelCheck = this.taskBudget.check(taskId, { modelCalls: 1 })
+          if (!modelCheck.allowed) {
+            const extended = this.taskBudget.maybeExtend(taskId, { progress: (this.taskBudget.get(taskId)?.progress?.units ?? 0) > 0, reason: modelCheck.reason })
+            if (!extended) throw new BudgetPausedError(`orçamento da tarefa esgotado antes da chamada de modelo: ${modelCheck.reason}`, { taskId, ...modelCheck })
+            this.emit({ type: 'budget.extended', taskId, budget: extended })
+          }
+        }
         if (controller.signal.aborted) throw controller.signal.reason ?? new Error('turno cancelado')
         const guidance = this.durable?.takeGuidance(turn.id) ?? []
         if (guidance.length > 0) {
@@ -993,6 +1110,18 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         usage.totalTokens = usage.inputTokens + usage.outputTokens
         this.addUsage(bot, result.usage)
         this.checkBudget(bot)
+        if (taskId) {
+          const modelBudget = this.taskBudget.recordModel(taskId, {
+            inputTokens: result.usage.inputTokens ?? 0,
+            outputTokens: result.usage.outputTokens ?? 0,
+            durationMs: Math.max(0, now() - modelStart)
+          })
+          if (!modelBudget.allowed) {
+            const extended = this.taskBudget.maybeExtend(taskId, { progress: (this.taskBudget.get(taskId)?.progress?.units ?? 0) > 0, reason: 'limite de modelo/tokens' })
+            if (!extended) throw new BudgetPausedError('orçamento de modelo/tokens esgotado', { taskId, ...modelBudget })
+            this.emit({ type: 'budget.extended', taskId, budget: extended })
+          }
+        }
         lastText = result.text || lastText
         if (result.toolCalls.length === 0) {
           finalText = result.text || lastText
@@ -1177,6 +1306,27 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
           steps: traceSteps
         }
       }
+      const incomplete = /^\s*(?:PENDENTE|PARCIAL|BLOQUEIO|SEM_ESCRITA|FALTA)\b/imu.test(completed.text)
+      if (incomplete) {
+        completed.turnId = turn.id
+        completed.partial = true
+        completed.error = 'entrega textual incompleta (PENDENTE/PARCIAL/BLOQUEIO)'
+        this.durable?.updateTurn(turn.id, {
+          status: 'partial',
+          endedAt: now(),
+          result: truncate(completed.text, 12000),
+          error: completed.error,
+          usage: { ...usage },
+          trace: completed.trace,
+          step: steps
+        })
+        if (taskId) this.taskBudget.pause(taskId, completed.error, { state: 'partial', nextAction: 'consolidar ou ampliar o orçamento' })
+        this.activity(turn, { phase: 'partial', label: 'Parcial: entrega incompleta', detail: completed.error, tool: null })
+        this.recordEvent('turn.partial', { turnId: turn.id, jobId: turn.jobId, data: { error: completed.error, taskId } })
+        this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
+        void this.durable?.flush()
+        return completed
+      }
       saveCheckpoint('between_steps')
       completed.turnId = turn.id
       this.durable?.updateTurn(turn.id, {
@@ -1188,7 +1338,12 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         step: steps
       })
       this.activity(turn, { phase: 'completed', label: 'Pronto', detail: null, tool: null })
-      this.recordEvent('turn.completed', { turnId: turn.id, jobId: turn.jobId, data: { step: steps, toolCalls: traceToolCalls } })
+      this.recordEvent('turn.completed', { turnId: turn.id, jobId: turn.jobId, data: { step: steps, toolCalls: traceToolCalls, taskId, budget: taskId ? this.taskBudget.get(taskId)?.usage : null } })
+      if (taskId && !turn.jobId) {
+        this.taskBudget.updateData(taskId, { result: truncate(completed.text, 2000), pending: [] })
+        this.taskBudget.settle(taskId)
+        if (this.taskBudget.get(taskId)?.status === 'completed') this.taskBudget.status(taskId, 'completed')
+      }
       this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
       void this.durable?.flush()
       // Jobs interbot são concluídos por runInterbotJob somente depois de
@@ -1207,6 +1362,53 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       return completed
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      if (error?.code === 'BUDGET_PAUSED' || error?.code === 'STAGNATED') {
+        const taskId = turn.taskId
+        const snapshot = taskId ? this.taskBudget.get(taskId) : null
+        const recoverable = Number(snapshot?.progress?.units ?? 0) > 0 || steps > 0 || Number(usage?.totalTokens ?? 0) > 0 || traceLlmCalls > 0
+        const status = recoverable ? 'partial' : 'waiting'
+        if (taskId) this.taskBudget.pause(taskId, message, { state: status, nextAction: 'retomar com o checkpoint ou ampliar o orçamento' })
+        try { saveCheckpoint('between_steps', null) } catch {}
+        this.durable?.updateTurn(turn.id, {
+          status,
+          error: message,
+          endedAt: now(),
+          result: truncate(lastText, 12000),
+          step: steps
+        })
+        if (turn.jobId && !['job-continuation', 'interbot'].includes(turn.kind)) {
+          this.durable?.updateJob(turn.jobId, { status, error: message, result: truncate(lastText, 12000), completedAt: now() })
+        }
+        this.activity(turn, { phase: status, label: status === 'partial' ? 'Parcial: orçamento' : 'Aguardando orçamento', detail: truncate(message, 180), tool: null })
+        this.recordEvent(status === 'partial' ? 'turn.partial' : 'turn.waiting', { turnId: turn.id, jobId: turn.jobId, data: { error: truncate(message, 500), reason: error.code, taskId, budget: snapshot?.usage } })
+        this.emit({ type: 'turn.updated', turn: this.durable?.getTurn(turn.id) ?? turn })
+        this.emit({ type: status === 'partial' ? 'task.partial' : 'task.waiting', taskId, error: message, budget: snapshot })
+        void this.durable?.flush()
+        this.setStatus(bot.id, 'idle', { task: status === 'partial' ? 'parcial; orçamento' : 'aguardando orçamento', lastActivityAt: now() })
+        return {
+          text: lastText || '',
+          turnId: turn.id,
+          usage,
+          toolCalls: steps,
+          artifact: this.takeComputerArtifact(bot.id),
+          error: message,
+          partial: status === 'partial',
+          waiting: status === 'waiting',
+          budgetPaused: true,
+          taskId,
+          trace: {
+            turnId: turn.id,
+            startedAt: traceStartedAt,
+            durationMs: Math.max(1, now() - traceStartedAt),
+            usage: { ...usage },
+            contextTokens: lastCallUsage.totalTokens ?? ((lastCallUsage.inputTokens ?? 0) + (lastCallUsage.outputTokens ?? 0)),
+            llmCalls: traceLlmCalls,
+            toolCalls: traceToolCalls,
+            errors: traceErrors,
+            steps: traceSteps
+          }
+        }
+      }
       const unload = this.disposed || /plugin de bots descarregado|descarregado/iu.test(`${message} ${turn.cancelReason ?? ''}`)
       const parentAbort = signal?.aborted ? String(signal.reason ?? 'cancelado pelo pai') : ''
       const cancelled = !unload && (Boolean(turn.cancelReason) || this.stoppedTurns.has(bot.id) || this.killSwitch || /cancel|abort|kill/iu.test(parentAbort))
@@ -1236,6 +1438,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
           completedAt: now()
         })
       }
+      if (taskId) this.taskBudget.status(taskId, cancelled ? 'cancelled' : interrupted ? 'waiting' : 'failed', { data: { error: message } })
       if (this.stoppedTurns.delete(bot.id)) {
         this.setStatus(bot.id, 'idle', { error: null, task: 'resposta interrompida', lastActivityAt: bot.lastActivityAt })
         this.store.addAudit({ kind: 'stop', botId: bot.id, groupId, tool: 'turn', args: { kind }, risk: null, result: 'resposta interrompida pelo humano' })
@@ -1271,6 +1474,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       if (signal) signal.removeEventListener?.('abort', abortByParent)
       this.turnControllers.delete(turn.id)
       this.turnStartedAt.delete(turn.id)
+      this.commCalls.delete(turn.id)
       if (this.controllers.get(bot.id) === controller) {
         const sibling = [...this.activeTurns.values()].find((entry) => entry.botId === bot.id && entry.run.id !== turn.id)
         const siblingController = sibling ? this.turnControllers.get(sibling.run.id) : null
@@ -1289,8 +1493,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     return JobRegistry.resolveAgent(value, this.store.listBots())
   }
 
-  createManagedBot(manager, input) {
-    if (!manager?.canManage) throw new Error('somente um bot gestor pode criar bots')
+  createManagedBot(manager, input, { taskId = null } = {}) {
+    const taskScoped = Boolean(taskId && this.taskBudget.canDelegate(taskId))
+    if (!manager?.canManage && !taskScoped) throw new Error('somente um bot gestor ou um coordenador da tarefa pode criar bots')
     const name = String(input?.name ?? '').trim().slice(0, 100)
     if (!name) throw new Error('nome do bot é obrigatório')
     const bot = defaultBot({
@@ -1300,6 +1505,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       computerUse: input?.computerUse === true,
       createdBy: manager.id
     })
+    if (taskId) {
+      const node = this.taskBudget.get(taskId)
+      if (node && !this.taskBudget.registerAgent(node.rootTaskId, bot.id)) throw new Error('orçamento de agentes esgotado para esta tarefa')
+    }
     this.store.upsertBot(bot)
     this.emit({ type: 'bot.updated', bot: { ...bot, status: this.statusFor(bot) } })
     this.store.addAudit({ kind: 'bot-created', botId: bot.id, tool: 'create_bot', args: { by: manager.id, name }, risk: null, result: `criado por ${manager.name}` })
@@ -1453,6 +1662,35 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     job.expects = Array.isArray(expects) ? expects : []
+    let rootTaskId = parentTurn?.taskId ? this.taskBudget.get(parentTurn.taskId)?.rootTaskId : null
+    if (!rootTaskId) {
+      const rootId = threadId ? `task:${threadId}` : `task:${job.id}`
+      rootTaskId = this.taskBudget.ensureRoot({
+        taskId: rootId,
+        botId: fromBot.id,
+        jobId: null,
+        threadId: threadId ?? null,
+        objective: String(text ?? ''),
+        expects: []
+      })?.taskId ?? rootId
+      this.taskBudget.status(rootTaskId, 'waiting')
+    }
+    const parentTaskId = parentTurn?.taskId ?? rootTaskId
+    this.taskBudget.ensureChild({
+      taskId: job.id,
+      parentTaskId,
+      botId: toBot.id,
+      jobId: job.id,
+      threadId: parentTurn?.threadId ?? threadId ?? null,
+      objective: String(text ?? ''),
+      expects: job.expects
+    })
+    if (!this.taskBudget.registerAgent(rootTaskId, toBot.id)) {
+      throw new Error('orçamento de agentes esgotado para esta tarefa')
+    }
+    job.taskId = job.id
+    job.rootTaskId = rootTaskId
+    job.parentTaskId = parentTaskId
     try { this.runtimeDb.upsertJob(job) } catch {}
     const projectId = parentTurn?.threadId ?? threadId ?? `bot:${fromBot.id}`
     try {
@@ -1522,7 +1760,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     void promise.catch(() => {})
     void promise.finally(() => {
       const finished = this.getJob(job.id)
-      if (finished && ['completed', 'failed', 'cancelled', 'interrupted'].includes(finished.status)) this.jobPromises.delete(job.id)
+      if (finished && ['completed', 'failed', 'cancelled', 'interrupted', 'partial', 'waiting'].includes(finished.status)) this.jobPromises.delete(job.id)
     }).catch(() => {})
     this.jobPromises.set(job.id, promise)
     if (wait) {
@@ -1531,6 +1769,16 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       return result.result ?? ''
     }
     return { jobId: job.id, status: 'queued' }
+  }
+
+  validateJobReply(reply, expects = []) {
+    const value = String(reply ?? '').trim()
+    if (!value) return Array.isArray(expects) && expects.length > 0 ? { ok: true } : { ok: false, partial: false, error: 'job sem resultado textual' }
+    if (/^\s*(?:PENDENTE|PARCIAL|BLOQUEIO|SEM_ESCRITA|FALTA)\b/imu.test(value) || /\b(?:PENDENTE|PARCIAL)\b/iu.test(value)) {
+      return { ok: false, partial: true, error: 'job entregou PENDENTE/PARCIAL; o coordenador deve consolidar ou redespachar' }
+    }
+    if (Array.isArray(expects) && expects.length > 0 && !value) return { ok: false, partial: false, error: 'job sem contrato de entrega' }
+    return { ok: true }
   }
 
   async runInterbotJob(job, fromBot, toBot, text, signal) {
@@ -1556,7 +1804,35 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         signal
       })
       const reply = String(result.text ?? '').trim()
+      if (result.partial || result.waiting || result.budgetPaused) {
+        const status = result.waiting ? 'waiting' : 'partial'
+        this.durable?.updateJob(job.id, { status, result: reply || null, error: result.error ?? 'orçamento pausado', completedAt: now() })
+        try { this.runtimeDb.upsertJob({ ...this.getJob(job.id), status, result: reply || null, error: result.error ?? 'orçamento pausado', completedAt: now() }) } catch {}
+        try { this.runtimeDb.updateTask(job.id, { status, data: { error: result.error ?? 'orçamento pausado', result: reply } }) } catch {}
+        if (job.taskId) this.taskBudget.settle(this.taskBudget.get(job.taskId)?.rootTaskId ?? job.taskId, { fromChild: true })
+        try { await this.jobRegistry.transition(job.id, 'partial', { error: result.error ?? 'orçamento pausado' }) } catch {}
+        this.recordEvent(status === 'partial' ? 'job.partial' : 'job.waiting', { jobId: job.id, turnId: result.turnId, data: { error: result.error, taskId: result.taskId } })
+        if (reply) {
+          const record = this.store.addInterbot({ jobId: job.id, fromBotId: toBot.id, fromName: toBot.name, toBotId: fromBot.id, toName: fromBot.name, text: reply, reply: true, parentTurnId: result.turnId ?? null })
+          this.emit({ type: 'interbot.message', message: record })
+        }
+        this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
+        return reply
+      }
       const expects = Array.isArray(job.expects) ? job.expects : []
+      const validation = this.validateJobReply(reply, expects)
+      if (!validation.ok) {
+        const status = validation.partial ? 'partial' : 'failed'
+        this.durable?.updateJob(job.id, { status, result: reply || null, error: validation.error, completedAt: now() })
+        if (job.taskId) {
+          this.taskBudget.status(job.taskId, status, { data: { error: validation.error, result: reply } })
+          this.taskBudget.settle(this.taskBudget.get(job.taskId)?.rootTaskId ?? job.taskId, { fromChild: true })
+        }
+        try { await this.jobRegistry.transition(job.id, validation.partial ? 'partial' : 'failed', { error: validation.error }) } catch {}
+        this.recordEvent(validation.partial ? 'job.partial' : 'job.failed', { jobId: job.id, turnId: result.turnId ?? job.parentTurnId, data: { error: validation.error } })
+        this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
+        return reply
+      }
       const validArtifacts = []
       for (const relative of expects) {
         try {
@@ -1596,6 +1872,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
           this.runtimeDb.updateTask(job.id, { status: 'completed', data: { result: reply, artifacts: validArtifacts, completedAt: now() } })
         } catch {}
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
+        if (job.taskId) {
+          this.taskBudget.status(job.taskId, 'completed', { data: { result: reply, artifacts: validArtifacts } })
+          this.taskBudget.settle(this.taskBudget.get(job.taskId)?.rootTaskId ?? job.taskId, { fromChild: true })
+        }
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
         try {
@@ -1636,6 +1916,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         error: message,
         completedAt: now()
       })
+      if (job.taskId) {
+        this.taskBudget.status(job.taskId, cancelled ? 'cancelled' : 'failed', { data: { error: message } })
+        this.taskBudget.settle(this.taskBudget.get(job.taskId)?.rootTaskId ?? job.taskId, { fromChild: true })
+      }
       this.recordEvent(cancelled ? 'job.cancelled' : 'job.failed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { error: truncate(message, 500) } })
       try {
         const outbox = await this.ensureOutbox()
@@ -1686,9 +1970,9 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       if (!turn) continue
       if (turn.status === 'completed') {
         this.finalizeContinuationTurn(turn)
-      } else if (['failed', 'cancelled'].includes(turn.status)) {
-        this.durable.updateJob(job.id, { continuationStatus: 'failed', continuationError: turn.error ?? turn.status })
-        this.recordEvent('job.continuation_failed', { jobId: job.id, turnId: turn.id, data: { error: turn.error ?? turn.status } })
+      } else if (['failed', 'cancelled', 'partial', 'waiting', 'interrupted'].includes(turn.status)) {
+        this.durable.updateJob(job.id, { continuationStatus: turn.status === 'partial' || turn.status === 'waiting' ? 'partial' : 'failed', continuationError: turn.error ?? turn.status })
+        this.recordEvent('job.continuation_failed', { jobId: job.id, turnId: turn.id, data: { error: turn.error ?? turn.status, status: turn.status } })
       }
     }
   }
@@ -1830,6 +2114,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       }
       if (item.run) {
         item.run.cancelReason = reason
+        if (item.run.taskId) this.taskBudget.cancelTree(item.run.taskId, reason)
         this.durable?.updateTurn(item.run.id, { cancelReason: reason })
         this.runtimeDb.cancelMailbox(item.run.id, reason)
       }
@@ -1840,6 +2125,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       const matches = !turnId || item.run?.id === turnId
       if (!matches) { kept.push(item); continue }
       if (item.run) {
+        if (item.run.taskId) this.taskBudget.cancelTree(item.run.taskId, reason)
         this.durable?.updateTurn(item.run.id, { status: 'cancelled', cancelReason: reason, endedAt: now() })
         this.runtimeDb.cancelMailbox(item.run.id, reason)
       }

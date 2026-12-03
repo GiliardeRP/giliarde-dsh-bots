@@ -646,7 +646,7 @@ window.__ModuleLoader__.load({
       return (state.runtime?.jobs ?? []).find((job) => (job.fromBotId === botId || job.toBotId === botId) && ['running', 'queued', 'awaiting'].includes(job.status))
     }
 
-    const statusPt = { queued: 'na fila', running: 'executando', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', interrupted: 'interrompido', blocked: 'bloqueado', approved: 'aprovado', denied: 'negado', expired: 'expirado', pending: 'pendente' }
+    const statusPt = { queued: 'na fila', running: 'executando', waiting: 'aguardando', partial: 'parcial', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', interrupted: 'interrompido', blocked: 'bloqueado', approved: 'aprovado', denied: 'negado', expired: 'expirado', pending: 'pendente' }
 
     function statusTone(status) {
       switch (status) {
@@ -2542,22 +2542,27 @@ window.__ModuleLoader__.load({
 
     function RuntimePage({ store }) {
       const state = useStore(store)
-      const [data, setData] = useState({ ...(state.runtime ?? {}), turns: state.runtime?.turns ?? [], jobs: state.runtime?.jobs ?? [], approvals: state.runtime?.approvals ?? [], events: [], projects: [], metrics: null })
+      const [data, setData] = useState({ ...(state.runtime ?? {}), turns: state.runtime?.turns ?? [], jobs: state.runtime?.jobs ?? [], approvals: state.runtime?.approvals ?? [], events: [], projects: [], tasks: [], metrics: null })
       const [busy, setBusy] = useState(false)
       async function refresh() {
         setBusy(true)
         try {
-          const [response, eventResponse, projectResponse, metricsResponse] = await Promise.all([
+          const readJson = async (response) => {
+            try { return response.ok ? await response.json() : {} } catch { return {} }
+          }
+          const [response, eventResponse, projectResponse, metricsResponse, taskResponse] = await Promise.all([
             fetch('/bots-api/runtime', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
             fetch('/bots-api/runtime/events?limit=200', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
             fetch('/bots-api/projects', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
-            fetch('/bots-api/metrics', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+            fetch('/bots-api/metrics', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
+            fetch('/bots-api/runtime/tasks?limit=200', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
           ])
-          const json = await response.json()
-          const eventJson = await eventResponse.json()
-          const projectJson = await projectResponse.json()
-          const metricsJson = await metricsResponse.json()
-          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [], events: eventJson.events ?? [], projects: projectJson.projects ?? [], metrics: metricsJson.metrics ?? null })
+          const json = await readJson(response)
+          const eventJson = await readJson(eventResponse)
+          const projectJson = await readJson(projectResponse)
+          const metricsJson = await readJson(metricsResponse)
+          const taskJson = await readJson(taskResponse)
+          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [], events: eventJson.events ?? [], projects: projectJson.projects ?? [], tasks: taskJson.tasks ?? [], metrics: metricsJson.metrics ?? null })
         } finally { setBusy(false) }
       }
       useEffect(() => { void refresh() }, [])
@@ -2577,6 +2582,22 @@ window.__ModuleLoader__.load({
           setTimeout(() => URL.revokeObjectURL(url), 1000)
         } finally { setBusy(false) }
       }
+      async function grantBudget(task) {
+        const raw = window.prompt('Novo limite de chamadas de modelo para esta tarefa (o orçamento raiz nunca é multiplicado):', String(Math.max(10, Math.ceil((task.budget?.modelCalls ?? 24) * 2))))
+        if (raw === null) return
+        const modelCalls = Number(raw)
+        if (!Number.isFinite(modelCalls) || modelCalls <= 0) return
+        setBusy(true)
+        try {
+          await fetch(`/bots-api/runtime/tasks/${encodeURIComponent(task.taskId)}/budget`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', 'x-bots-client': '1' },
+            body: JSON.stringify({ modelCalls, toolCalls: Math.max(20, Number(task.budget?.toolCalls) || 60), reason: 'ampliação manual no painel' })
+          })
+          await refresh()
+        } finally { setBusy(false) }
+      }
       async function resume(turn) {
         const unsafe = turn.checkpoint?.phase === 'tool_in_flight'
         if (unsafe && !window.confirm('A ferramenta pode ter tido efeito externo. Retomar mesmo assim?')) return
@@ -2594,7 +2615,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'bots-scroll bots-runtime' },
         h('div', { className: 'bots-lock' },
           h(IconTrace, { size: 18 }), h('strong', null, 'Runtime durável'),
-          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações · ${(data.projects ?? []).length} projetos · ${data.metrics?.counts?.mailbox?.running ?? 0} mailbox ativos · ${(data.events ?? []).length} eventos`),
+          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações · ${(data.tasks ?? []).length} tarefas · ${(data.projects ?? []).length} projetos · ${data.metrics?.counts?.mailbox?.running ?? 0} mailbox ativos`),
           h('div', { className: 'bots-spacer' }),
           h('button', { className: 'bots-btn sm', onClick: downloadAudit, disabled: busy }, 'Baixar auditoria'),
           h('button', { className: 'bots-btn sm', onClick: refresh, disabled: busy }, busy ? 'Atualizando…' : 'Atualizar')
@@ -2604,7 +2625,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-runtimetop' }, h('b', null, botName(turn.botId)), h('span', { className: cx('bots-chip', turn.status === 'completed' ? 'ok' : turn.status === 'failed' ? 'err' : 'warn') }, statusPt[turn.status] ?? turn.status), h('span', { className: 'bots-hint' }, new Date(turn.createdAt).toLocaleString('pt-BR'))),
             h('div', { className: 'bots-hint bots-mono', title: turn.id }, `#${String(turn.id).slice(-8)}${turn.parentTurnId ? ` · pai #${String(turn.parentTurnId).slice(-4)}` : ''}`),
             h('div', { className: 'bots-hint' }, `passo ${turn.step ?? 0}${turn.checkpoint ? ` · checkpoint ${turn.checkpoint.phase}` : ''}${turn.error ? ` · ${turn.error}` : ''}`),
-            ['interrupted', 'failed'].includes(turn.status) ? h('button', { className: 'bots-btn sm', onClick: () => resume(turn), disabled: busy }, 'Retomar') : null
+            ['interrupted', 'failed', 'partial', 'waiting'].includes(turn.status) ? h('button', { className: 'bots-btn sm', onClick: () => resume(turn), disabled: busy }, 'Retomar') : null
           ))),
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Jobs interbot'), data.jobs.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum job ainda.') : data.jobs.map((job) => h('div', { key: job.id, className: 'bots-runtimeitem' },
             h('div', { className: 'bots-runtimetop' }, h('b', null, `${job.fromName} → ${job.toName}`), h('span', { className: cx('bots-chip', job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'err' : 'warn') }, statusPt[job.status] ?? job.status)),
@@ -2615,6 +2636,20 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-runtimetop' }, h('b', null, approval.tool), h('span', { className: cx('bots-chip', approval.status === 'approved' ? 'ok' : approval.status === 'denied' || approval.status === 'expired' ? 'err' : 'warn') }, statusPt[approval.status] ?? approval.status)),
             h('div', { className: 'bots-hint' }, `${botName(approval.botId)}${approval.turnId ? ` · ${approval.turnId}` : ''}${approval.result ? ` · ${approval.result}` : ''}`)
           ))),
+          h('div', { className: 'bots-runtimecol bots-runtimeprojects' }, h('h3', null, 'Tarefas, hierarquia e orçamento'),
+            (data.tasks ?? []).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhuma tarefa orçamentada ainda.') : (data.tasks ?? []).slice(0, 40).map((task) => h('div', { key: task.taskId, className: 'bots-task' },
+              h('div', { className: 'bots-runtimetop' },
+                h('b', null, task.objective ? String(task.objective).slice(0, 90) : task.taskId),
+                h('span', { className: cx('bots-chip', task.status === 'completed' ? 'ok' : task.status === 'failed' || task.status === 'cancelled' ? 'err' : 'warn') }, statusPt[task.status] ?? task.status),
+                h('span', { className: 'bots-hint' }, task.role === 'coordinator' ? 'coordenador' : 'executor')
+              ),
+              h('div', { className: 'bots-hint bots-mono' }, `${task.botId ? botName(task.botId) : '—'} · #${String(task.taskId).slice(-8)}${task.parentTaskId ? ` · pai #${String(task.parentTaskId).slice(-6)}` : ''}`),
+              h('div', { className: 'bots-hint' }, `tokens ${task.usage?.tokens ?? 0}/${task.budget?.tokens ?? '∞'} · modelos ${task.usage?.modelCalls ?? 0}/${task.budget?.modelCalls ?? '∞'} · ferramentas ${task.usage?.toolCalls ?? 0}/${task.budget?.toolCalls ?? '∞'} · agentes ${task.data?.agents?.length ?? 0}/${task.budget?.agents ?? '∞'}`),
+              (task.children ?? []).length > 0 ? h('div', { className: 'bots-hint' }, `delega: ${task.children.map((child) => botName(child.botId) || String(child.taskId).slice(-6)).join(', ')}`) : null,
+              task.data?.pauseReason ? h('div', { className: 'bots-hint' }, `pausa: ${task.data.pauseReason}`) : null,
+              ['partial', 'waiting'].includes(task.status) ? h('button', { className: 'bots-btn sm', onClick: () => grantBudget(task), disabled: busy }, 'Ampliar orçamento') : null
+            ))
+          ),
           h('div', { className: 'bots-runtimecol bots-runtimeprojects' }, h('h3', null, 'Projetos, tarefas e dependências'),
             (data.projects ?? []).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum projeto com tarefas ainda. Jobs interbot aparecem aqui automaticamente.') : (data.projects ?? []).map((project) => h('div', { key: project.id, className: 'bots-project' },
               h('div', { className: 'bots-runtimetop' },

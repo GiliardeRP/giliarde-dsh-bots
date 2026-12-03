@@ -306,6 +306,14 @@ export class BotsApi {
           }
         })
       }
+      if (req.method === 'GET' && pathname === '/bots-api/runtime/tasks') {
+        const rootTaskId = url.searchParams.get('rootTaskId')
+        return sendJson(res, 200, {
+          ok: true,
+          tasks: this.runner.taskBudget.tree(rootTaskId, { limit: Math.min(1000, Number(url.searchParams.get('limit')) || 200) }),
+          summary: this.runner.taskBudget.summary(rootTaskId)
+        })
+      }
       if (req.method === 'GET' && pathname === '/bots-api/projects') {
         const projects = this.runner.runtimeDb.ledger({ limit: 50 })
         return sendJson(res, 200, { ok: true, projects, summary: projects.reduce((acc, project) => ({ total: acc.total + project.summary.total, running: acc.running + project.summary.running, completed: acc.completed + project.summary.completed, failed: acc.failed + project.summary.failed }), { total: 0, running: 0, completed: 0, failed: 0 }) })
@@ -513,6 +521,7 @@ export class BotsApi {
       turns: { ...runnerMetrics.turns, completedDurations: durations.length, avgDurationMs: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0 },
       jobs: runnerMetrics.jobs,
       queues: runnerMetrics.queues,
+      budgets: this.runner.taskBudget.summary(),
       approvals: {
         total: approvals.length,
         pending: approvals.filter((item) => item.status === 'pending').length,
@@ -631,7 +640,8 @@ export class BotsApi {
         jobs: this.runner.listJobs({ limit: 50 }),
         approvals: this.durable?.listApprovals({ limit: 50 }) ?? [],
         approvalGrants: this.durable?.listApprovalGrants({ limit: 50 }) ?? [],
-        metrics: this.runner.metricsSnapshot()
+        metrics: this.runner.metricsSnapshot(),
+        budgets: this.runner.taskBudget.summary()
       }
     }
   }
@@ -639,6 +649,21 @@ export class BotsApi {
   async handlePost(pathname, body, res) {
     const parts = pathname.split('/').filter(Boolean)
     if (parts[0] !== 'bots-api') return sendText(res, 404, 'not found')
+    if (parts[1] === 'runtime' && parts[2] === 'tasks' && parts[4] === 'budget') {
+      const task = this.runner.taskBudget.get(decodeURIComponent(parts[3]))
+      if (!task) return sendJson(res, 404, { ok: false, error: 'tarefa não encontrada' })
+      const grants = {
+        tokens: Number(body?.tokens) || undefined,
+        modelCalls: Number(body?.modelCalls) || undefined,
+        toolCalls: Number(body?.toolCalls) || undefined,
+        costUsd: Number(body?.costUsd) || undefined,
+        activeMs: Number(body?.activeMs) || undefined,
+        waitMs: Number(body?.waitMs) || undefined,
+        agents: Number(body?.agents) || undefined
+      }
+      const updated = this.runner.taskBudget.grant(task.taskId, grants, { authorized: body?.authorized !== false, reason: body?.reason ?? 'orçamento ampliado pelo humano' })
+      return sendJson(res, 200, { ok: true, task: updated ? this.runner.taskBudget.snapshot(updated.taskId) : this.runner.taskBudget.snapshot(task.taskId) })
+    }
     const [, resource, id, action] = parts
 
     if (resource === 'bots' && !id) return this.createBot(body, res)

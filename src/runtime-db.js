@@ -25,6 +25,18 @@ export class RuntimeDb {
       CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', owner_bot_id TEXT, thread_id TEXT, job_id TEXT, parent_task_id TEXT, data TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id,updated_at);
       CREATE TABLE IF NOT EXISTS task_dependencies (task_id TEXT NOT NULL, depends_on TEXT NOT NULL, PRIMARY KEY(task_id, depends_on));
+      CREATE TABLE IF NOT EXISTS task_budgets (
+        task_id TEXT PRIMARY KEY, root_task_id TEXT NOT NULL, parent_task_id TEXT,
+        bot_id TEXT, job_id TEXT, thread_id TEXT, objective TEXT, status TEXT NOT NULL,
+        budget TEXT NOT NULL, usage TEXT NOT NULL, progress TEXT NOT NULL, data TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_budgets_root ON task_budgets(root_task_id, updated_at);
+      CREATE TABLE IF NOT EXISTS task_budget_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, root_task_id TEXT NOT NULL,
+        type TEXT NOT NULL, data TEXT, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_budget_events_root ON task_budget_events(root_task_id, seq);
     `)
     // Migração aditiva: bancos da etapa 2 já têm a tabela mailbox sem as
     // colunas de ciclo de vida. ALTER TABLE preserva os dados existentes.
@@ -250,6 +262,67 @@ export class RuntimeDb {
       }
     }))
   }
+  upsertTaskBudget({ taskId, rootTaskId, parentTaskId = null, botId = null, jobId = null, threadId = null, objective = '', status = 'queued', budget = {}, usage = {}, progress = {}, data = {} }) {
+    const now = Date.now()
+    this.db.prepare(`INSERT INTO task_budgets(task_id,root_task_id,parent_task_id,bot_id,job_id,thread_id,objective,status,budget,usage,progress,data,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(task_id) DO UPDATE SET root_task_id=excluded.root_task_id, parent_task_id=excluded.parent_task_id,
+        bot_id=excluded.bot_id, job_id=excluded.job_id, thread_id=excluded.thread_id, objective=excluded.objective,
+        status=excluded.status, budget=excluded.budget, usage=excluded.usage, progress=excluded.progress,
+        data=excluded.data, updated_at=excluded.updated_at`)
+      .run(taskId, rootTaskId, parentTaskId, botId, jobId, threadId, String(objective ?? '').slice(0, 8000), status, JSON.stringify(budget ?? {}), JSON.stringify(usage ?? {}), JSON.stringify(progress ?? {}), JSON.stringify(data ?? {}), now, now)
+    return this.getTaskBudget(taskId)
+  }
+  getTaskBudget(taskId) {
+    const row = this.db.prepare('SELECT * FROM task_budgets WHERE task_id=?').get(taskId)
+    return row ? this._decodeBudgetRow(row) : null
+  }
+  listTaskBudgets({ rootTaskId = null, status = null, limit = 200 } = {}) {
+    let sql = 'SELECT * FROM task_budgets WHERE 1=1'
+    const params = []
+    if (rootTaskId) { sql += ' AND root_task_id=?'; params.push(rootTaskId) }
+    if (status) { sql += ' AND status=?'; params.push(status) }
+    sql += ' ORDER BY updated_at DESC LIMIT ?'
+    params.push(Math.max(1, Math.min(2000, Number(limit) || 200)))
+    return this.db.prepare(sql).all(...params).map((row) => this._decodeBudgetRow(row))
+  }
+  _decodeBudgetRow(row) {
+    return {
+      taskId: row.task_id,
+      rootTaskId: row.root_task_id,
+      parentTaskId: row.parent_task_id,
+      botId: row.bot_id,
+      jobId: row.job_id,
+      threadId: row.thread_id,
+      objective: row.objective,
+      status: row.status,
+      budget: JSON.parse(row.budget ?? '{}'),
+      usage: JSON.parse(row.usage ?? '{}'),
+      progress: JSON.parse(row.progress ?? '{}'),
+      data: JSON.parse(row.data ?? '{}'),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }
+  }
+  updateTaskBudgetState(taskId, patch = {}) {
+    const current = this.getTaskBudget(taskId)
+    if (!current) return null
+    return this.upsertTaskBudget({ ...current, ...patch, taskId })
+  }
+  appendTaskBudgetEvent(taskId, rootTaskId, type, data = {}) {
+    const info = this.db.prepare('INSERT INTO task_budget_events(task_id,root_task_id,type,data,created_at) VALUES(?,?,?,?,?)')
+      .run(taskId, rootTaskId, type, JSON.stringify(data ?? {}), Date.now())
+    return { seq: Number(info.lastInsertRowid), taskId, rootTaskId, type, data, at: Date.now() }
+  }
+  listTaskBudgetEvents({ rootTaskId = null, taskId = null, limit = 500 } = {}) {
+    let sql = 'SELECT * FROM task_budget_events WHERE 1=1'
+    const params = []
+    if (rootTaskId) { sql += ' AND root_task_id=?'; params.push(rootTaskId) }
+    if (taskId) { sql += ' AND task_id=?'; params.push(taskId) }
+    sql += ' ORDER BY seq ASC LIMIT ?'
+    params.push(Math.max(1, Math.min(5000, Number(limit) || 500)))
+    return this.db.prepare(sql).all(...params).map((row) => ({ ...row, data: JSON.parse(row.data ?? '{}') }))
+  }
   eventMetrics() {
     const rows = this.db.prepare('SELECT stream, COUNT(*) AS count FROM events GROUP BY stream').all()
     return Object.fromEntries(rows.map((row) => [row.stream ? 'stream' : 'internal', Number(row.count)]))
@@ -267,7 +340,8 @@ export class RuntimeDb {
       tasks: group('tasks'),
       events: this.eventMetrics(),
       projects: scalar('projects'),
-      artifacts: scalar('artifacts')
+      artifacts: scalar('artifacts'),
+      taskBudgets: scalar('task_budgets')
     }
   }
   event(type, entityId, payload, { turnId = null, jobId = null } = {}) {

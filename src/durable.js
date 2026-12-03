@@ -134,7 +134,7 @@ export class DurableRuntime {
     return events.slice(-Math.max(1, Math.min(5000, Number(limit) || 500)))
   }
 
-  createTurn({ botId, parentTurnId = null, jobId = null, groupId = null, kind = 'chat', chatKey = null, threadId = null, prompt = '', meta = {} }) {
+  createTurn({ botId, parentTurnId = null, jobId = null, groupId = null, kind = 'chat', chatKey = null, threadId = null, taskId = null, prompt = '', meta = {} }) {
     const turn = {
       id: uid('turn'),
       botId,
@@ -144,6 +144,7 @@ export class DurableRuntime {
       kind,
       chatKey,
       threadId: threadId || chatKey || (groupId ? `group:${groupId}` : jobId ? `job:${jobId}` : `bot:${botId}`),
+      taskId,
       status: 'queued',
       prompt: truncate(prompt, MAX_TEXT),
       step: 0,
@@ -252,7 +253,7 @@ export class DurableRuntime {
     return turns.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit)
   }
 
-  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false, autoContinue = false, depth = 1, id = null }) {
+  createJob({ fromBotId, fromName, toBotId, toName, parentTurnId = null, text = '', wait = false, autoContinue = false, depth = 1, id = null, taskId = null, rootTaskId = null, expects = [] }) {
     const job = {
       id: id ?? uid('job'),
       fromBotId,
@@ -260,6 +261,9 @@ export class DurableRuntime {
       toBotId,
       toName,
       parentTurnId,
+      taskId,
+      rootTaskId,
+      expects: Array.isArray(expects) ? expects : [],
       text: truncate(text, MAX_TEXT),
       wait: Boolean(wait),
       autoContinue: Boolean(autoContinue),
