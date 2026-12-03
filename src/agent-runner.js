@@ -577,9 +577,25 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   }
 
   getJob(jobId) {
-    const job = this.durable?.getJob(jobId)
+    const legacy = this.durable?.getJob(jobId)
+    const registered = this.jobRegistryLoaded ? this.jobRegistry.get(jobId) : null
+    const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out', 'rejected'])
+    const job = registered
+      ? { ...legacy, ...registered, ...(legacy && terminal.has(legacy.status) ? { status: legacy.status } : {}) }
+      : legacy
     if (!job) return null
     return { ...job, active: this.jobControllers.has(jobId) }
+  }
+
+  listJobs({ limit = 100, status = null } = {}) {
+    const legacy = this.durable?.listJobs({ limit: 5000 }) ?? []
+    if (!this.jobRegistryLoaded) return legacy.slice(0, limit)
+    const merged = new Map(legacy.map((job) => [job.id, job]))
+    for (const job of this.jobRegistry.list({ status })) merged.set(job.id, { ...(merged.get(job.id) ?? {}), ...job })
+    return [...merged.values()]
+      .filter((job) => !status || job.status === status)
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+      .slice(0, limit)
   }
 
   async waitJob(jobId, { timeoutMs = 300000, signal = null } = {}) {
@@ -614,6 +630,18 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     if (['completed', 'failed', 'cancelled'].includes(job.status)) return false
     if (job.turnId) this.durable.updateTurn(job.turnId, { status: 'cancelled', cancelReason: reason, endedAt: now() })
     this.durable.updateJob(jobId, { status: 'cancelled', error: reason, completedAt: now() })
+    if (this.jobRegistryLoaded) {
+      void (async () => {
+        try {
+          const current = this.jobRegistry.get(jobId)?.status
+          if (current === 'queued' || current === 'delivered') await this.jobRegistry.transition(jobId, 'cancelled', { error: reason })
+          else if (current === 'running' || current === 'needs_input' || current === 'interrupted') {
+            await this.jobRegistry.transition(jobId, 'cancel_requested', { error: reason })
+            await this.jobRegistry.transition(jobId, 'cancelled', { error: reason })
+          }
+        } catch {}
+      })()
+    }
     const controller = this.jobControllers.get(jobId)
     try { controller?.abort(new Error(reason)) } catch {}
     this.jobControllers.delete(jobId)

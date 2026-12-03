@@ -451,7 +451,7 @@ export class BotsApi {
       toolNames: TOOL_NAMES,
       runtime: {
         turns: (this.durable?.listTurns({ limit: 50 }) ?? []).map((turn) => ({ ...turn, checkpoint: turn.checkpoint ? { phase: turn.checkpoint.phase, step: turn.checkpoint.step, savedAt: turn.checkpoint.savedAt } : null })),
-        jobs: this.durable?.listJobs({ limit: 50 }) ?? [],
+        jobs: this.runner.listJobs({ limit: 50 }),
         approvals: this.durable?.listApprovals({ limit: 50 }) ?? [],
         metrics: this.runner.metricsSnapshot()
       }
