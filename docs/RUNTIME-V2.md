@@ -11,10 +11,12 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 - Etapa 5 (`v2.5.0`): matriz explícita de capabilities `read`/`write`/`root` com o mesmo contrato anterior; endpoint de capabilities; aprovação delegável por thread mediante ação explícita do humano (`scope: "thread"`), com vínculo `threadId`/`parentTurnId`, auditoria e concessões persistidas.
 - Etapa 6 (`v2.6.0`): log de eventos em SQLite com `seq` monotônico, separação interno/stream, SSE com `id`, replay por `Last-Event-ID` e paginação `after`/`before`/`limit`/`turnId`/`jobId`/`type` em `/bots-api/runtime/events`.
 - Etapa 7 (`v2.7.0`): `read_many` em lote; locks justos por arquivo (`fileLockTimeoutMs`), escrita e edição atômicas por rename; compactação determinística do contexto antigo em `summary`, mantendo os últimos 8 passos.
+- Etapa 8 (`v2.8.0`): ledger persistente de projetos/tarefas/dependências derivado dos jobs interbot; métricas JSON e Prometheus; relatório de auditoria; aba Runtime com projetos, tarefas, dependências e download do relatório.
 
-## Pendente
+## Pendente pós-v2
+- Remover o espelho JSONL de compatibilidade e concluir a migração total do journal para SQLite.
+- Ampliar a matriz de contratos T5–T70 além dos testes atuais.
 - Endurecimento de segurança além da política de ferramentas.
-- Observabilidade, ledger de projeto e UI de tarefas/dependências.
 - Observabilidade e testes de carga.
 
 ## Decisões
@@ -29,6 +31,8 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 - O log mantém no máximo 50 000 eventos; o replay SSE reenvia até 5 000 eventos por reconexão e o cliente deduplica por `seq`.
 - O contexto compacta o excedente em um resumo de até 2 400 caracteres; os últimos 8 passos ficam estruturados. A compactação é local e determinística, sem chamada extra ao modelo.
 - Locks são por processo do plugin; `run_script` e `bash` podem escrever fora desse controle, como antes.
+- O ledger nasce dos jobs e threads existentes; não altera a ordem de execução nem cria dependências bloqueantes.
+- Métricas Prometheus ficam em `/bots-api/metrics?format=prometheus`; o relatório de auditoria em `/bots-api/reports/audit`.
 - Eventos internos (`stream=0`) entram no histórico/paginação; somente eventos de stream usam `id` SSE e replay.
 - Prompts, dados e configurações dos agentes não são alterados.
 - JSONL legado permanece como espelho de compatibilidade durante a migração.

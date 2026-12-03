@@ -1433,7 +1433,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
   }
 
-  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null, expects = [] } = {}) {
+  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null, expects = [], threadId = null } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
     const depth = this.interbotDepth.get(fromBot.id) ?? 0
@@ -1454,6 +1454,26 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
     job.expects = Array.isArray(expects) ? expects : []
     try { this.runtimeDb.upsertJob(job) } catch {}
+    const projectId = parentTurn?.threadId ?? threadId ?? `bot:${fromBot.id}`
+    try {
+      this.runtimeDb.upsertProject({
+        id: projectId,
+        name: `Projeto ${fromBot.name} · ${String(projectId).slice(-8)}`,
+        status: 'active'
+      })
+      this.runtimeDb.upsertTask({
+        id: job.id,
+        projectId,
+        title: String(text ?? '').slice(0, 300),
+        status: 'queued',
+        ownerBotId: toBot.id,
+        threadId: parentTurn?.threadId ?? threadId ?? null,
+        jobId: job.id,
+        parentTaskId: parentTurn?.jobId ?? null,
+        data: { fromBotId: fromBot.id, fromName: fromBot.name, toBotId: toBot.id, toName: toBot.name }
+      })
+      if (parentTurn?.jobId) this.runtimeDb.addTaskDependency(job.id, parentTurn.jobId)
+    } catch {}
     try {
       this.runtimeDb.setContext('task', job.id, {
         jobId: job.id,
@@ -1521,6 +1541,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     try {
       const task = this.runtimeDb.getContext('task', job.id) ?? { jobId: job.id }
       this.runtimeDb.setContext('task', job.id, { ...task, status: 'running', startedAt: now() })
+      this.runtimeDb.updateTask(job.id, { status: 'running', data: { startedAt: now() } })
     } catch {}
     try { await this.jobRegistry.transition(job.id, 'delivered'); await this.jobRegistry.transition(job.id, 'running') } catch {}
     this.recordEvent('job.started', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId })
@@ -1572,6 +1593,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
             threadId: jobTurn?.threadId ?? task.threadId ?? null,
             completedAt: now()
           })
+          this.runtimeDb.updateTask(job.id, { status: 'completed', data: { result: reply, artifacts: validArtifacts, completedAt: now() } })
         } catch {}
         this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
         try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
@@ -1606,6 +1628,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       try {
         const task = this.runtimeDb.getContext('task', job.id) ?? { jobId: job.id }
         this.runtimeDb.setContext('task', job.id, { ...task, status: cancelled ? 'cancelled' : 'failed', error: truncate(message, 1000), completedAt: now() })
+        this.runtimeDb.updateTask(job.id, { status: cancelled ? 'cancelled' : 'failed', data: { error: truncate(message, 1000), completedAt: now() } })
       } catch {}
       try { await this.jobRegistry.transition(job.id, cancelled ? 'cancelled' : 'failed', { error: message }) } catch {}
       this.durable?.updateJob(job.id, {

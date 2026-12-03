@@ -52,6 +52,7 @@ O relatório de entrega, evidências e limitações está em
 - **conversa durante execução**: a mensagem é confirmada, a tarefa segue em background e novas mensagens são respondidas sem entrar na mesma fila de ferramentas;
 - **orientações persistentes**: mensagens que não são perguntas de status entram como guidance no turno ativo e são consumidas no próximo passo;
 - **painel de execução persistente** no chat com fase, atividade, heartbeat, jobs delegados e histórico expansível;
+- **observabilidade durável**: métricas JSON/Prometheus, ledger de projetos/tarefas/dependências e relatório de auditoria para download;
 - **reconciliação após reload/reconexão**: bootstrap e SSE usam o journal, não apenas o estado em memória do navegador;
 - **heartbeat e detecção de estado obsoleto**;
 - **auto aprendizado por bot**: erros de ferramentas, JSON inválido, ferramenta desconhecida e falhas de turno viram memórias deduplicadas e entram no prompt seguinte;

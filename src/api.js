@@ -306,6 +306,16 @@ export class BotsApi {
           }
         })
       }
+      if (req.method === 'GET' && pathname === '/bots-api/projects') {
+        const projects = this.runner.runtimeDb.ledger({ limit: 50 })
+        return sendJson(res, 200, { ok: true, projects, summary: projects.reduce((acc, project) => ({ total: acc.total + project.summary.total, running: acc.running + project.summary.running, completed: acc.completed + project.summary.completed, failed: acc.failed + project.summary.failed }), { total: 0, running: 0, completed: 0, failed: 0 }) })
+      }
+      if (req.method === 'GET' && pathname === '/bots-api/metrics') {
+        return this.handleMetrics(res, url)
+      }
+      if (req.method === 'GET' && pathname === '/bots-api/reports/audit') {
+        return sendJson(res, 200, { ok: true, report: this.auditReport() })
+      }
       if (req.method === 'GET' && pathname === '/bots-api/approval-grants') {
         return sendJson(res, 200, { ok: true, grants: this.durable?.listApprovalGrants({ limit: 200 }) ?? [] })
       }
@@ -485,6 +495,98 @@ export class BotsApi {
       res.end(data)
     } catch {
       sendText(res, 404, 'not found')
+    }
+  }
+
+  metricsSnapshot() {
+    const bots = this.store.listBots()
+    const runnerMetrics = this.runner.metricsSnapshot()
+    const counts = this.runner.runtimeDb.counts()
+    const projects = this.runner.runtimeDb.ledger({ limit: 50 })
+    const turns = this.durable?.listTurns({ limit: 500 }) ?? []
+    const durations = turns.filter((turn) => turn.startedAt && turn.endedAt).map((turn) => Number(turn.endedAt) - Number(turn.startedAt))
+    const approvals = this.durable?.listApprovals({ limit: 500 }) ?? []
+    return {
+      at: now(),
+      uptimeSeconds: Math.round(process.uptime()),
+      process: { pid: process.pid, rssBytes: process.memoryUsage().rss },
+      turns: { ...runnerMetrics.turns, completedDurations: durations.length, avgDurationMs: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0 },
+      jobs: runnerMetrics.jobs,
+      queues: runnerMetrics.queues,
+      approvals: {
+        total: approvals.length,
+        pending: approvals.filter((item) => item.status === 'pending').length,
+        granted: this.durable?.listApprovalGrants({ limit: 500 }).length ?? 0
+      },
+      projects: projects.reduce((acc, project) => ({
+        total: acc.total + project.summary.total,
+        running: acc.running + project.summary.running,
+        completed: acc.completed + project.summary.completed,
+        failed: acc.failed + project.summary.failed
+      }), { total: 0, running: 0, completed: 0, failed: 0 }),
+      counts,
+      bots: bots.map((bot) => ({ id: bot.id, name: bot.name, status: this.runner.statusFor(bot).status, cost: this.runner.costFor(bot.id) }))
+    }
+  }
+
+  handleMetrics(res, url) {
+    const metrics = this.metricsSnapshot()
+    if (url.searchParams.get('format') === 'prometheus') {
+      const lines = [
+        '# HELP dsh_bots_turns_started Total de turnos iniciados.',
+        '# TYPE dsh_bots_turns_started counter',
+        `dsh_bots_turns_started ${metrics.turns.started}`,
+        '# TYPE dsh_bots_turns_completed counter',
+        `dsh_bots_turns_completed ${metrics.turns.completed}`,
+        '# TYPE dsh_bots_turns_failed counter',
+        `dsh_bots_turns_failed ${metrics.turns.failed}`,
+        '# TYPE dsh_bots_jobs gauge',
+        ...Object.entries(metrics.jobs.byStatus ?? {}).map(([status, count]) => `dsh_bots_jobs{status="${status}"} ${count}`),
+        '# TYPE dsh_bots_approvals_pending gauge',
+        `dsh_bots_approvals_pending ${metrics.approvals.pending}`,
+        '# TYPE dsh_bots_tasks gauge',
+        ...Object.entries(metrics.counts.tasks ?? {}).map(([status, count]) => `dsh_bots_tasks{status="${status}"} ${count}`),
+        '# TYPE dsh_bots_events_total counter',
+        `dsh_bots_events_total{stream="stream"} ${metrics.counts.events.stream ?? 0}`,
+        `dsh_bots_events_total{stream="internal"} ${metrics.counts.events.internal ?? 0}`
+      ]
+      res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' })
+      return res.end(`${lines.join('\n')}\n`)
+    }
+    return sendJson(res, 200, { ok: true, metrics })
+  }
+
+  auditReport() {
+    const audit = this.store.state.audit ?? []
+    const byKind = {}
+    const byRisk = {}
+    for (const entry of audit) {
+      byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1
+      if (entry.risk) byRisk[entry.risk] = (byRisk[entry.risk] ?? 0) + 1
+    }
+    const approvals = this.durable?.listApprovals({ limit: 1000 }) ?? []
+    const tasks = this.runner.runtimeDb.listTasks({ limit: 2000 })
+    return {
+      generatedAt: now(),
+      auditEntries: audit.length,
+      actions: (this.store.state.actions ?? []).length,
+      byKind,
+      byRisk,
+      approvals: {
+        total: approvals.length,
+        pending: approvals.filter((item) => item.status === 'pending').length,
+        approved: approvals.filter((item) => item.status === 'approved').length,
+        denied: approvals.filter((item) => ['denied', 'expired'].includes(item.status)).length,
+        threadGrants: this.durable?.listApprovalGrants({ limit: 1000 }).length ?? 0
+      },
+      tasks: {
+        total: tasks.length,
+        blocked: tasks.filter((task) => task.status === 'blocked').length,
+        failed: tasks.filter((task) => ['failed', 'cancelled'].includes(task.status)).length,
+        completed: tasks.filter((task) => task.status === 'completed').length
+      },
+      recentRisk: audit.filter((entry) => entry.risk).slice(-50).reverse(),
+      metrics: this.metricsSnapshot()
     }
   }
 
@@ -944,7 +1046,7 @@ export class BotsApi {
         for (const target of targets) {
           let answer = ''
           try {
-            answer = await this.runner.sendInterbot(bot, target, forwarded, { wait: true }) ?? ''
+            answer = await this.runner.sendInterbot(bot, target, forwarded, { wait: true, threadId: chatKey }) ?? ''
           } catch (error) {
             answer = `(falha ao falar com ${target.name}: ${error instanceof Error ? error.message : String(error)})`
           }

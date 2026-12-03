@@ -332,6 +332,11 @@ window.__ModuleLoader__.load({
 .bots-runtime{padding:16px}
 .bots-runtimegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .bots-runtimeevents{grid-column:1/-1;max-height:300px;overflow:auto}
+.bots-runtimeprojects{grid-column:1/-1}
+.bots-projectgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
+.bots-project{border:1px solid var(--b-line2);border-radius:10px;padding:8px;min-width:0}
+.bots-task{border-top:1px solid var(--b-line2);padding:6px 0;min-width:0}
+.bots-task:first-of-type{border-top:0}
 .bots-queuebar{display:flex;align-items:center;gap:6px;padding:6px 16px;border-bottom:1px solid var(--b-line2);font-size:11px;overflow:hidden}.bots-queuebar .bots-chip{white-space:nowrap}
 .bots-rich{white-space:normal}.bots-rich p{margin:0 0 7px;white-space:pre-wrap}.bots-rich p:last-child{margin-bottom:0}.bots-rich h3,.bots-rich h4{margin:4px 0 6px;color:var(--text);font-size:14px}.bots-rich ul,.bots-rich ol{margin:4px 0 8px;padding-left:21px}.bots-rich li{margin:2px 0}.bots-rich pre{margin:7px 0;max-width:100%;overflow:auto}
 .bots-truncated{display:flex;align-items:center;gap:6px;margin-top:7px;padding:5px 7px;border-radius:6px;background:rgba(245,158,11,.1);color:#f7d391;font-size:11px}.bots-linkbtn{appearance:none;border:0;background:transparent;color:#7dd3fc;text-decoration:underline;cursor:pointer;font:inherit;font-size:11px;padding:0}
@@ -641,7 +646,7 @@ window.__ModuleLoader__.load({
       return (state.runtime?.jobs ?? []).find((job) => (job.fromBotId === botId || job.toBotId === botId) && ['running', 'queued', 'awaiting'].includes(job.status))
     }
 
-    const statusPt = { queued: 'na fila', running: 'executando', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', interrupted: 'interrompido', approved: 'aprovado', denied: 'negado', expired: 'expirado', pending: 'pendente' }
+    const statusPt = { queued: 'na fila', running: 'executando', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', interrupted: 'interrompido', blocked: 'bloqueado', approved: 'aprovado', denied: 'negado', expired: 'expirado', pending: 'pendente' }
 
     function statusTone(status) {
       switch (status) {
@@ -2537,22 +2542,41 @@ window.__ModuleLoader__.load({
 
     function RuntimePage({ store }) {
       const state = useStore(store)
-      const [data, setData] = useState({ ...(state.runtime ?? {}), turns: state.runtime?.turns ?? [], jobs: state.runtime?.jobs ?? [], approvals: state.runtime?.approvals ?? [], events: [] })
+      const [data, setData] = useState({ ...(state.runtime ?? {}), turns: state.runtime?.turns ?? [], jobs: state.runtime?.jobs ?? [], approvals: state.runtime?.approvals ?? [], events: [], projects: [], metrics: null })
       const [busy, setBusy] = useState(false)
       async function refresh() {
         setBusy(true)
         try {
-          const [response, eventResponse] = await Promise.all([
+          const [response, eventResponse, projectResponse, metricsResponse] = await Promise.all([
             fetch('/bots-api/runtime', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
-            fetch('/bots-api/runtime/events?limit=200', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+            fetch('/bots-api/runtime/events?limit=200', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
+            fetch('/bots-api/projects', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } }),
+            fetch('/bots-api/metrics', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
           ])
           const json = await response.json()
           const eventJson = await eventResponse.json()
-          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [], events: eventJson.events ?? [] })
+          const projectJson = await projectResponse.json()
+          const metricsJson = await metricsResponse.json()
+          if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [], events: eventJson.events ?? [], projects: projectJson.projects ?? [], metrics: metricsJson.metrics ?? null })
         } finally { setBusy(false) }
       }
       useEffect(() => { void refresh() }, [])
       const botName = (id) => state.bots.find((bot) => bot.id === id)?.name ?? id ?? '—'
+      async function downloadAudit() {
+        setBusy(true)
+        try {
+          const response = await fetch('/bots-api/reports/audit', { credentials: 'same-origin', headers: { 'x-bots-client': '1' } })
+          const json = await response.json()
+          if (!json.ok) return
+          const blob = new Blob([JSON.stringify(json.report, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          const link = document.createElement('a')
+          link.href = url
+          link.download = `auditoria-bots-${new Date().toISOString().slice(0, 10)}.json`
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+        } finally { setBusy(false) }
+      }
       async function resume(turn) {
         const unsafe = turn.checkpoint?.phase === 'tool_in_flight'
         if (unsafe && !window.confirm('A ferramenta pode ter tido efeito externo. Retomar mesmo assim?')) return
@@ -2570,8 +2594,9 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'bots-scroll bots-runtime' },
         h('div', { className: 'bots-lock' },
           h(IconTrace, { size: 18 }), h('strong', null, 'Runtime durável'),
-          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações · ${(data.events ?? []).length} eventos`),
+          h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações · ${(data.projects ?? []).length} projetos · ${data.metrics?.counts?.mailbox?.running ?? 0} mailbox ativos · ${(data.events ?? []).length} eventos`),
           h('div', { className: 'bots-spacer' }),
+          h('button', { className: 'bots-btn sm', onClick: downloadAudit, disabled: busy }, 'Baixar auditoria'),
           h('button', { className: 'bots-btn sm', onClick: refresh, disabled: busy }, busy ? 'Atualizando…' : 'Atualizar')
         ),
         h('div', { className: 'bots-runtimegrid' },
@@ -2590,6 +2615,24 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bots-runtimetop' }, h('b', null, approval.tool), h('span', { className: cx('bots-chip', approval.status === 'approved' ? 'ok' : approval.status === 'denied' || approval.status === 'expired' ? 'err' : 'warn') }, statusPt[approval.status] ?? approval.status)),
             h('div', { className: 'bots-hint' }, `${botName(approval.botId)}${approval.turnId ? ` · ${approval.turnId}` : ''}${approval.result ? ` · ${approval.result}` : ''}`)
           ))),
+          h('div', { className: 'bots-runtimecol bots-runtimeprojects' }, h('h3', null, 'Projetos, tarefas e dependências'),
+            (data.projects ?? []).length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum projeto com tarefas ainda. Jobs interbot aparecem aqui automaticamente.') : (data.projects ?? []).map((project) => h('div', { key: project.id, className: 'bots-project' },
+              h('div', { className: 'bots-runtimetop' },
+                h('b', null, project.name),
+                h('span', { className: 'bots-hint' }, `${project.summary?.total ?? 0} tarefas · ${project.summary?.running ?? 0} rodando · ${project.summary?.completed ?? 0} concluídas`)
+              ),
+              h('div', { className: 'bots-projectgrid' },
+                (project.tasks ?? []).slice(0, 24).map((task) => h('div', { key: task.id, className: 'bots-task' },
+                  h('div', { className: 'bots-runtimetop' },
+                    h('b', null, task.title || task.id),
+                    h('span', { className: cx('bots-chip', task.status === 'completed' ? 'ok' : task.status === 'failed' || task.status === 'cancelled' ? 'err' : 'warn') }, statusPt[task.status] ?? task.status)
+                  ),
+                  h('div', { className: 'bots-hint bots-mono' }, `${task.owner_bot_id ? botName(task.owner_bot_id) : 'sem dono'} · job #${String(task.job_id ?? task.id).slice(-8)}`),
+                  (task.dependsOn ?? []).length > 0 ? h('div', { className: 'bots-hint' }, `depende de ${task.dependsOn.map((id) => `#${String(id).slice(-6)}`).join(', ')}`) : null
+                ))
+              )
+            ))
+          ),
           h('div', { className: 'bots-runtimecol bots-runtimeevents' }, h('h3', null, 'Eventos (reconstrução da execução)'),
             h('div', { className: 'bots-hint' }, 'Mais recentes no fim. Inclui intenção/resultado de ferramenta, checkpoints, aprovações, jobs, retomadas e falhas.'),
             (data.events ?? []).slice(-80).map((event) => h('div', { key: event.id, className: 'bots-runtimeitem' },

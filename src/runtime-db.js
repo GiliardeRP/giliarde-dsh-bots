@@ -21,6 +21,10 @@ export class RuntimeDb {
       CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, turn_id TEXT, thread_id TEXT, job_id TEXT, kind TEXT NOT NULL, path TEXT, name TEXT, media_type TEXT, bytes INTEGER, created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_artifacts_thread ON artifacts(thread_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_artifacts_job ON artifacts(job_id, created_at);
+      CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', owner_bot_id TEXT, thread_id TEXT, job_id TEXT, parent_task_id TEXT, data TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id,updated_at);
+      CREATE TABLE IF NOT EXISTS task_dependencies (task_id TEXT NOT NULL, depends_on TEXT NOT NULL, PRIMARY KEY(task_id, depends_on));
     `)
     // Migração aditiva: bancos da etapa 2 já têm a tabela mailbox sem as
     // colunas de ciclo de vida. ALTER TABLE preserva os dados existentes.
@@ -174,6 +178,97 @@ export class RuntimeDb {
     const seq = Number(info.lastInsertRowid)
     if (seq % 500 === 0) this.pruneEvents()
     return { seq, type, entityId, turnId, jobId, stream: Boolean(stream), payload, at: createdAt }
+  }
+  upsertProject({ id, name = null, status = 'active' }) {
+    const now = Date.now()
+    this.db.prepare('INSERT INTO projects(id,name,status,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=COALESCE(excluded.name,projects.name), status=excluded.status, updated_at=excluded.updated_at')
+      .run(id, name ?? id, status, now, now)
+    return this.db.prepare('SELECT * FROM projects WHERE id=?').get(id)
+  }
+  upsertTask({ id, projectId, title, status = 'queued', ownerBotId = null, threadId = null, jobId = null, parentTaskId = null, data = {} }) {
+    const now = Date.now()
+    this.db.prepare('INSERT INTO tasks(id,project_id,title,status,owner_bot_id,thread_id,job_id,parent_task_id,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, title=excluded.title, status=excluded.status, owner_bot_id=excluded.owner_bot_id, thread_id=excluded.thread_id, job_id=excluded.job_id, parent_task_id=excluded.parent_task_id, data=excluded.data, updated_at=excluded.updated_at')
+      .run(id, projectId, String(title ?? id).slice(0, 500), status, ownerBotId, threadId, jobId, parentTaskId, JSON.stringify(data ?? {}), now, now)
+    return this.db.prepare('SELECT * FROM tasks WHERE id=?').get(id)
+  }
+  addTaskDependency(taskId, dependsOn) {
+    if (!taskId || !dependsOn || taskId === dependsOn) return false
+    this.db.prepare('INSERT OR IGNORE INTO task_dependencies(task_id,depends_on) VALUES(?,?)').run(taskId, dependsOn)
+    return true
+  }
+  getTask(id) {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE id=?').get(id)
+    return row ? { ...row, data: JSON.parse(row.data ?? '{}') } : null
+  }
+  updateTask(id, patch = {}) {
+    const task = this.getTask(id)
+    if (!task) return null
+    return this.upsertTask({
+      id,
+      projectId: patch.projectId ?? task.project_id,
+      title: patch.title ?? task.title,
+      status: patch.status ?? task.status,
+      ownerBotId: patch.ownerBotId ?? task.owner_bot_id,
+      threadId: patch.threadId ?? task.thread_id,
+      jobId: patch.jobId ?? task.job_id,
+      parentTaskId: patch.parentTaskId ?? task.parent_task_id,
+      data: { ...(task.data ?? {}), ...(patch.data ?? {}) }
+    })
+  }
+  listProjects({ limit = 100 } = {}) {
+    return this.db.prepare('SELECT * FROM projects ORDER BY updated_at DESC LIMIT ?').all(Math.max(1, Math.min(500, Number(limit) || 100)))
+  }
+  listTasks({ projectId = null, limit = 500 } = {}) {
+    const rows = projectId
+      ? this.db.prepare('SELECT * FROM tasks WHERE project_id=? ORDER BY updated_at DESC LIMIT ?').all(projectId, Math.max(1, Math.min(2000, Number(limit) || 500)))
+      : this.db.prepare('SELECT * FROM tasks ORDER BY updated_at DESC LIMIT ?').all(Math.max(1, Math.min(2000, Number(limit) || 500)))
+    return rows.map((row) => ({ ...row, data: JSON.parse(row.data ?? '{}') }))
+  }
+  taskDependencies(taskId = null) {
+    return taskId
+      ? this.db.prepare('SELECT * FROM task_dependencies WHERE task_id=?').all(taskId).map((row) => row.depends_on)
+      : this.db.prepare('SELECT * FROM task_dependencies').all()
+  }
+  ledger({ limit = 100 } = {}) {
+    const projects = this.listProjects({ limit })
+    const tasks = this.listTasks({ limit: limit * 10 })
+    const deps = this.taskDependencies()
+    const byProject = new Map(projects.map((project) => [project.id, { ...project, tasks: [] }]))
+    for (const task of tasks) {
+      if (!byProject.has(task.project_id)) byProject.set(task.project_id, { id: task.project_id, name: task.project_id, status: 'active', tasks: [] })
+      byProject.get(task.project_id).tasks.push({ ...task, dependsOn: deps.filter((dep) => dep.task_id === task.id).map((dep) => dep.depends_on) })
+    }
+    return [...byProject.values()].map((project) => ({
+      ...project,
+      summary: {
+        total: project.tasks.length,
+        queued: project.tasks.filter((task) => task.status === 'queued').length,
+        running: project.tasks.filter((task) => task.status === 'running').length,
+        blocked: project.tasks.filter((task) => task.status === 'blocked').length,
+        completed: project.tasks.filter((task) => task.status === 'completed').length,
+        failed: project.tasks.filter((task) => ['failed', 'cancelled'].includes(task.status)).length
+      }
+    }))
+  }
+  eventMetrics() {
+    const rows = this.db.prepare('SELECT stream, COUNT(*) AS count FROM events GROUP BY stream').all()
+    return Object.fromEntries(rows.map((row) => [row.stream ? 'stream' : 'internal', Number(row.count)]))
+  }
+  counts() {
+    const group = (table) => Object.fromEntries(
+      this.db.prepare(`SELECT status, COUNT(*) AS count FROM ${table} GROUP BY status`).all()
+        .map((row) => [row.status, Number(row.count)])
+    )
+    const scalar = (table) => Number(this.db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()?.count) || 0
+    return {
+      inbox: group('inbox'),
+      outbox: group('outbox'),
+      mailbox: group('mailbox'),
+      tasks: group('tasks'),
+      events: this.eventMetrics(),
+      projects: scalar('projects'),
+      artifacts: scalar('artifacts')
+    }
   }
   event(type, entityId, payload, { turnId = null, jobId = null } = {}) {
     const at = Date.now()
