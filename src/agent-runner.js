@@ -1160,7 +1160,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     }
   }
 
-  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null } = {}) {
+  async sendInterbot(fromBot, toBot, text, { wait = false, signal = null, parentTurnId = null, autoContinue = null, expects = [] } = {}) {
     if (!fromBot || !toBot) throw new Error('bots inválidos')
     if (fromBot.id === toBot.id) throw new Error('não fale consigo mesmo')
     const depth = this.interbotDepth.get(fromBot.id) ?? 0
@@ -1179,9 +1179,10 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
       autoContinue: autoContinue ?? !wait,
       depth: chainDepth
     }) ?? { id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, status: 'queued', text }
+    job.expects = Array.isArray(expects) ? expects : []
     try {
       const registry = await this.ensureJobRegistry()
-      await registry.create({ id: job.id, fromBotId: fromBot.id, toBotId: toBot.id, text, etapa: 'generico', tentativa: chainDepth, timeoutS: 600 })
+      await registry.create({ id: job.id, fromBotId: fromBot.id, toBotId: toBot.id, text, etapa: 'generico', tentativa: chainDepth, timeoutS: 600, expects })
     } catch {}
     const message = this.store.addInterbot({
       jobId: job.id,
@@ -1240,9 +1241,20 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
         signal
       })
       const reply = String(result.text ?? '').trim()
-      if (reply) {
-        this.durable?.updateJob(job.id, { status: 'completed', result: reply, completedAt: now() })
-        try { await this.jobRegistry.transition(job.id, 'completed', { result: reply }) } catch {}
+      const expects = Array.isArray(job.expects) ? job.expects : []
+      const validArtifacts = []
+      for (const relative of expects) {
+        try {
+          const file = path.isAbsolute(relative) ? relative : path.resolve(this.store.sharedWorkspace(), relative)
+          const stat = await fs.stat(file)
+          if (!stat.isFile() || stat.size <= 0) throw new Error('vazio')
+          validArtifacts.push({ path: relative, bytes: stat.size })
+        } catch { throw new Error(`artefato esperado ausente ou vazio: ${relative}`) }
+      }
+      if (!reply && !expects.length) throw new Error('job sem resultado textual e sem artefato esperado')
+      if (reply || expects.length) {
+        this.durable?.updateJob(job.id, { status: 'completed', result: reply, artifact: validArtifacts[0] ?? null, completedAt: now() })
+        try { await this.jobRegistry.transition(job.id, 'completed', { result: reply, artifacts: validArtifacts }) } catch {}
         this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: reply.length } })
         const record = this.store.addInterbot({
           jobId: job.id,
@@ -1255,9 +1267,6 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
           parentTurnId: result.turnId ?? null
         })
         this.emit({ type: 'interbot.message', message: record })
-      } else {
-        this.durable?.updateJob(job.id, { status: 'completed', result: '', completedAt: now() })
-        this.recordEvent('job.completed', { jobId: job.id, turnId: job.turnId ?? job.parentTurnId, data: { replyLength: 0 } })
       }
       this.emit({ type: 'interbot.job', job: this.getJob(job.id) })
       if (job.parentTurnId) this.activity(this.durable?.getTurn(job.parentTurnId), { phase: 'thinking', label: `Resultado de ${job.toName} recebido`, detail: null, tool: null })
@@ -1266,6 +1275,7 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const cancelled = /cancel|abort|kill switch/iu.test(message) || signal.aborted
+      try { await this.jobRegistry.transition(job.id, cancelled ? 'cancelled' : 'failed', { error: message }) } catch {}
       this.durable?.updateJob(job.id, {
         status: cancelled ? 'cancelled' : 'failed',
         error: message,

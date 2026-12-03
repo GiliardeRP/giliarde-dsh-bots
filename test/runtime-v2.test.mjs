@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { makeHarness } from './harness.mjs'
 
 test('harness mede turnos concluídos e fila vazia', async () => {
@@ -40,5 +41,37 @@ test('registry espelha ciclo do job executado pelo runner', async () => {
   }
   const registry = await h.runner.ensureJobRegistry()
   assert.equal(registry.get(result.jobId)?.status, 'completed')
+  await h.cleanup()
+})
+
+test('T3 job vazio não conclui e espelha failed', async () => {
+  const h = await makeHarness()
+  const parent = await h.addBot('P')
+  const worker = await h.addBot('W')
+  h.responses.push({ text: '', toolCalls: [] })
+  const sent = await h.runner.sendInterbot(parent, worker, 'faça', { wait: false, autoContinue: false })
+  for (let i = 0; i < 100; i += 1) {
+    if (h.durable.getJob(sent.jobId)?.status === 'failed') break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(h.durable.getJob(sent.jobId)?.status, 'failed')
+  assert.equal((await h.runner.ensureJobRegistry()).get(sent.jobId)?.status, 'failed')
+  await h.cleanup()
+})
+
+test('T4 job sem texto conclui com artefato válido', async () => {
+  const h = await makeHarness()
+  const parent = await h.addBot('P2')
+  const worker = await h.addBot('W2')
+  await fs.mkdir(h.store.sharedWorkspace(), { recursive: true })
+  await fs.writeFile(`${h.store.sharedWorkspace()}/saida.md`, 'resultado')
+  h.responses.push({ text: '', toolCalls: [] })
+  const sent = await h.runner.sendInterbot(parent, worker, 'entregue', { wait: false, autoContinue: false, expects: ['saida.md'] })
+  for (let i = 0; i < 100; i += 1) {
+    if (h.durable.getJob(sent.jobId)?.status === 'completed') break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(h.durable.getJob(sent.jobId)?.status, 'completed')
+  assert.equal(h.durable.getJob(sent.jobId)?.artifact?.path, 'saida.md')
   await h.cleanup()
 })
