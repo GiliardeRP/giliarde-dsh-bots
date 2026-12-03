@@ -462,8 +462,12 @@ export function createBuiltinTools({ ctx, bot, workspace, runner, store, config 
     }, ['to', 'text']),
     output: textOutput(),
     async execute(args, exec) {
-      const target = runner.botByName(args.to)
-      if (!target) throw new Error(`bot não encontrado: ${args.to}`)
+      const resolved = runner.resolveBot(args.to)
+      const target = resolved.agent
+      if (!target) {
+        const valid = (resolved.validos ?? []).map((item) => ({ id: item.id, nome: item.nome, slug: item.slug }))
+        throw new Error(`${resolved.error ?? 'destino inválido'}: "${args.to}". Válidos: ${JSON.stringify(valid)}`)
+      }
       if (target.id === bot.id) throw new Error('não envie mensagem para você mesmo')
       const text = String(args.text ?? '').slice(0, 8000)
       if (!text.trim()) throw new Error('mensagem vazia')

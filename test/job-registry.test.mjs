@@ -36,3 +36,14 @@ test('resolução canônica por id, slug, nome normalizado e erro', () => {
   assert.equal(JobRegistry.resolveAgent('vox', agents).agent.id, 'bot-1')
   assert.equal(JobRegistry.resolveAgent('xyz', agents).error, 'destino não encontrado')
 })
+
+test('resolver cobre 6 variações e ambiguidade não escolhe arbitrário', () => {
+  const agents = [{ id: 'bot-1', name: 'VOX — VOZ, NARRAÇÃO E SINCRONIZAÇÃO' }, { id: 'bot-2', name: 'RADAR — PESQUISA E ROTEIRO' }, { id: 'bot-3', name: 'VOX — VOZ ALTERNATIVO' }]
+  assert.equal(JobRegistry.resolveAgent('bot-1', agents).agent?.id, 'bot-1')
+  assert.equal(JobRegistry.resolveAgent('VOX — VOZ, NARRAÇÃO E SINCRONIZAÇÃO', agents).agent?.id, 'bot-1')
+  assert.equal(JobRegistry.resolveAgent('vox voz narracao e sincronizacao', agents).agent?.id, 'bot-1')
+  assert.equal(JobRegistry.resolveAgent('radar', agents).agent?.id, 'bot-2')
+  assert.equal(JobRegistry.resolveAgent('xyz', agents).error, 'destino não encontrado')
+  const ambiguous = JobRegistry.resolveAgent('vox', agents)
+  assert.ok(ambiguous.candidatos?.length >= 2)
+})

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { now, redact, truncate } from './util.js'
 import { chatKeyForBot, defaultBot, defaultMessage } from './store.js'
 import { classifyToolCall } from './policies.js'
+import { JobRegistry } from './job-registry.js'
 import { createComputerTools } from './tools.js'
 import { createBuiltinTools } from './builtin-tools.js'
 
@@ -1031,13 +1032,12 @@ MODO CAVEMAN / ECONÔMICO (PADRÃO — skill caveman):\n-Responda em pt-BR, ters
   }
 
   botByName(value) {
-    const needle = String(value ?? '').trim().toLowerCase()
-    if (!needle) return null
-    const bots = this.store.listBots()
-    return bots.find((item) => item.id === value)
-      ?? bots.find((item) => item.name.toLowerCase() === needle)
-      ?? bots.find((item) => item.name.toLowerCase().includes(needle))
-      ?? null
+    const result = JobRegistry.resolveAgent(value, this.store.listBots())
+    return result.agent ?? null
+  }
+
+  resolveBot(value) {
+    return JobRegistry.resolveAgent(value, this.store.listBots())
   }
 
   createManagedBot(manager, input) {
