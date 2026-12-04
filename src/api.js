@@ -185,7 +185,7 @@ function sseSend(res, data, id = null) {
 }
 
 export class BotsApi {
-  constructor({ ctx, store, runner, groups, desktop, confirmations, durable, config, logger }) {
+  constructor({ ctx, store, runner, groups, desktop, confirmations, durable, config, version = null, logger }) {
     this.ctx = ctx
     this.store = store
     this.runner = runner
@@ -194,6 +194,7 @@ export class BotsApi {
     this.confirmations = confirmations
     this.durable = durable
     this.config = config
+    this.version = version
     this.mcp = new McpService({ store, runner, durable, logger, config })
     this.logger = logger
     this.clients = new Set()
@@ -305,6 +306,9 @@ export class BotsApi {
             nextBefore: page[0]?.seq ?? filters.before
           }
         })
+      }
+      if (req.method === 'GET' && pathname === '/bots-api/runtime/version') {
+        return sendJson(res, 200, { ok: true, version: this.version, node: process.version })
       }
       if (req.method === 'GET' && pathname === '/bots-api/runtime/tasks') {
         const rootTaskId = url.searchParams.get('rootTaskId')
@@ -438,8 +442,11 @@ export class BotsApi {
     }
     sseSend(res, { type: 'hello', at: now(), replayed, lastEventId })
     const ping = setInterval(() => {
-      try { res.write(': ping\n\n') } catch {}
-    }, 20000)
+      try {
+        res.write(': ping\n\n')
+        sseSend(res, { type: 'heartbeat', at: now() })
+      } catch {}
+    }, 15000)
     ping.unref?.()
     req.on('close', () => {
       clearInterval(ping)
@@ -618,6 +625,7 @@ export class BotsApi {
     return {
       ok: true,
       at: now(),
+      version: this.version,
       bots: bots.map((bot) => ({ ...publicBot(bot, this.runner), memoryCount: this.store.getMemories(bot.id).length })),
       executions: Object.fromEntries(bots.map((bot) => [bot.id, this.runner.getExecution(bot.id)]).filter(([, execution]) => execution)),
       mcp: this.mcp.publicConfig(),

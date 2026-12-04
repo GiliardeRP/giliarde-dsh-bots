@@ -33,5 +33,5 @@ export async function makeHarness({ config = {} } = {}) {
     return bot
   }
   const runner = new BotRunner({ ctx, store, desktop: null, bus: { broadcast() {} }, config: { turnSoftCap: 12, interbotDepth: 8, ...config }, confirmations: { request: async () => true, list: () => [], denyAll() {} }, durable, logger: null })
-  return { root, store, durable, runner, ctx, calls, responses, addBot, cleanup: async () => { await durable.close(); await fs.rm(root, { recursive: true, force: true }) } }
+  return { root, store, durable, runner, ctx, calls, responses, addBot, cleanup: async () => { await durable.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } }
 }

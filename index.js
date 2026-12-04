@@ -8,10 +8,12 @@ import { RoutineRunner } from './src/routines.js'
 import { BotsApi } from './src/api.js'
 import os from 'node:os'
 import path from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { ensureDir, now, redact } from './src/util.js'
 
+const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 export const name = 'bots'
+export const version = packageJson.version
 export const inject = [
   'llm',
   'web',
@@ -160,6 +162,7 @@ export async function apply(ctx, rawConfig = {}) {
     confirmations,
     durable,
     config,
+    version,
     logger: ctx.logger
   })
 

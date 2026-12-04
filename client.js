@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useState, useEffect, useMemo, useRef, useSyncExternalStore, useCallback } = React
     const NS = 'dsh-bots'
+    // Fallback while the host backend is older; after restart the value comes from bootstrap.
+    const PLUGIN_VERSION = '2.9.0'
 
     const CSS = `
 
@@ -39,7 +41,10 @@ window.__ModuleLoader__.load({
 .bots-body{flex:1;min-height:0;display:flex;overflow:hidden}
 .bots-col{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1}
 .bots-sidebar{width:310px;min-width:260px;max-width:38%;border-right:.5px solid var(--dsw-alias-border-l2,#e5e7eb);display:flex;flex-direction:column;min-height:0}
-.bots-list{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px;min-height:0}
+.bots-list{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px;min-height:0;flex:1}
+.bots-sidebar-footer{margin-top:auto;padding:10px 14px 12px;border-top:1px solid var(--b-line2);display:flex;flex-direction:column;gap:1px;font-size:10.5px;line-height:1.45;color:var(--b-text-3);background:rgba(0,0,0,.08)}
+.bots-sidebar-footer a{color:var(--b-text-2);text-decoration:none;width:fit-content}
+.bots-sidebar-footer a:hover{color:var(--b-accent);text-decoration:underline}
 .bots-listhead{display:flex;align-items:center;gap:8px;padding:10px 10px 6px;flex:0 0 auto}
 .bots-search{flex:1;min-width:0;border:.5px solid var(--dsw-alias-border-l3,#d1d5db);background:var(--dsw-alias-bg-layer-2,#f9fafb);border-radius:8px;padding:6px 9px;font:inherit;font-size:12px;color:inherit;outline:none}
 .bots-search:focus{border-color:var(--dsw-alias-state-business-primary,#3b82f6)}
@@ -785,6 +790,7 @@ window.__ModuleLoader__.load({
         ready: false,
         loading: true,
         connected: false,
+        version: PLUGIN_VERSION,
         error: null,
         notice: null,
         bots: [],
@@ -867,6 +873,7 @@ window.__ModuleLoader__.load({
             ready: true,
             loading: false,
             error: null,
+            version: json.version ?? state.version ?? PLUGIN_VERSION,
             bots: json.bots,
             groups: json.groups,
             messages: json.messages,
@@ -2565,7 +2572,11 @@ window.__ModuleLoader__.load({
           if (json.ok) setData({ turns: json.turns ?? [], jobs: json.jobs ?? [], approvals: json.approvals ?? [], events: eventJson.events ?? [], projects: projectJson.projects ?? [], tasks: taskJson.tasks ?? [], metrics: metricsJson.metrics ?? null })
         } finally { setBusy(false) }
       }
-      useEffect(() => { void refresh() }, [])
+      useEffect(() => {
+        void refresh()
+        const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, 15000)
+        return () => clearInterval(timer)
+      }, [])
       const botName = (id) => state.bots.find((bot) => bot.id === id)?.name ?? id ?? '—'
       async function downloadAudit() {
         setBusy(true)
@@ -2617,8 +2628,7 @@ window.__ModuleLoader__.load({
           h(IconTrace, { size: 18 }), h('strong', null, 'Runtime durável'),
           h('span', { className: 'bots-hint' }, `${data.turns.length} turnos · ${data.jobs.length} jobs · ${data.approvals.length} aprovações · ${(data.tasks ?? []).length} tarefas · ${(data.projects ?? []).length} projetos · ${data.metrics?.counts?.mailbox?.running ?? 0} mailbox ativos`),
           h('div', { className: 'bots-spacer' }),
-          h('button', { className: 'bots-btn sm', onClick: downloadAudit, disabled: busy }, 'Baixar auditoria'),
-          h('button', { className: 'bots-btn sm', onClick: refresh, disabled: busy }, busy ? 'Atualizando…' : 'Atualizar')
+          h('button', { className: 'bots-btn sm', onClick: downloadAudit, disabled: busy }, 'Baixar auditoria')
         ),
         h('div', { className: 'bots-runtimegrid' },
           h('div', { className: 'bots-runtimecol' }, h('h3', null, 'Turnos'), data.turns.length === 0 ? h('div', { className: 'bots-hint' }, 'Nenhum turno durável ainda.') : data.turns.map((turn) => h('div', { key: turn.id, className: 'bots-runtimeitem' },
@@ -2972,6 +2982,10 @@ window.__ModuleLoader__.load({
               )
             )
           })
+        ),
+        h('div', { className: 'bots-sidebar-footer' },
+          h('span', null, `DSH Bots · v${state.version ?? PLUGIN_VERSION}`),
+          h('a', { href: 'https://www.linkedin.com/in/giliarde-reis-pereira/', target: '_blank', rel: 'noopener noreferrer' }, 'by Giliarde Reis Pereira')
         )
       )
     }
@@ -3286,7 +3300,6 @@ window.__ModuleLoader__.load({
           h('strong', null, 'Aprovações pendentes'),
           h('span', { className: 'bots-hint' }, 'Ações de risco ficam bloqueadas até você decidir.'),
           h('div', { className: 'bots-spacer' }),
-          h('button', { className: 'bots-btn sm', onClick: () => store.refreshAudit() }, 'Atualizar'),
           h('button', { className: 'bots-btn sm', onClick: () => { const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'auditoria-bots.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000) } }, 'Exportar')
         ),
         state.approvals.length === 0 ? h('div', { className: 'bots-hint', style: { marginBottom: 12 } }, 'Nenhuma aprovação pendente.') : state.approvals.map((approval) => h('div', { key: approval.id, className: 'bots-auditrow', style: { marginBottom: 6 } },
@@ -3344,6 +3357,14 @@ window.__ModuleLoader__.load({
       useEffect(() => { store.start() }, [store])
       useEffect(() => { const timer = setInterval(() => setClockTick((value) => value + 1), 1000); return () => clearInterval(timer) }, [])
       useEffect(() => {
+        const reconcile = () => { if (document.visibilityState === 'visible') void store.load() }
+        const online = () => void store.load()
+        const timer = setInterval(reconcile, 60000)
+        document.addEventListener('visibilitychange', reconcile)
+        window.addEventListener('online', online)
+        return () => { clearInterval(timer); document.removeEventListener('visibilitychange', reconcile); window.removeEventListener('online', online) }
+      }, [store])
+      useEffect(() => {
         if (!selectedBotId && state.bots[0]) setSelectedBotId(state.bots[0].id)
         if (selectedBotId && !state.bots.some((bot) => bot.id === selectedBotId)) setSelectedBotId(state.bots[0]?.id ?? null)
       }, [state.bots.length, selectedBotId])
@@ -3368,7 +3389,7 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('div', { className: 'bots-header' },
           h('div', { className: 'bots-title' }, h(BotsIcon, { size: 18, active: true }), 'Bots'),
-          (() => { const age = state.lastEventAt ? Math.round((Date.now() - state.lastEventAt) / 1000) : null; const stale = state.connected && age !== null && age > 15; return h('span', { className: 'bots-pill', title: age === null ? 'nenhum evento recebido' : `último evento há ${age}s` }, h('span', { className: cx('bots-dot', stale ? 'warn' : state.connected ? 'on' : 'warn') }), state.connected ? (stale ? `desatualizado há ${age}s` : 'ao vivo') : 'reconectando', !state.connected || stale ? h('button', { className: 'bots-linkbtn', onClick: () => store.load() }, 'Recarregar') : null) })(),
+          (() => h('span', { className: 'bots-pill', title: 'dados sincronizados automaticamente; reinício do processo é feito pelo serviço' }, h('span', { className: cx('bots-dot', state.connected ? 'on' : 'warn') }), state.connected ? 'ao vivo' : 'reconectando…'))(),
           lock?.human ? h('span', { className: 'bots-pill' }, h('span', { className: 'bots-dot warn' }), 'você no desktop') : holder ? h('span', { className: 'bots-pill' }, h('span', { className: 'bots-dot busy' }), `${holder.name} no desktop`) : h('span', { className: 'bots-pill' }, h('span', { className: `bots-dot ${lock?.available ? 'on' : ''}` }), lock?.available ? 'desktop livre' : 'desktop desligado'),
           approvals > 0 ? h('button', { className: 'bots-btn sm', style: { borderColor: '#fde68a', background: '#fffbeb', color: '#b45309' }, onClick: () => { setTab('audit'); store.refreshAudit() } }, `${approvals} aprovação(ões)`) : null,
           h('div', { className: 'bots-spacer' }),

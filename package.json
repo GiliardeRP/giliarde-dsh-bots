@@ -52,7 +52,7 @@
   "scripts": {
     "pack": "npm pack --pack-destination dist",
     "build:public": "node scripts/build-public.mjs",
-    "test": "node --test test/durable.test.mjs test/stress.test.mjs test/runtime-v2.test.mjs test/job-registry.test.mjs test/inbox.test.mjs test/outbox.test.mjs test/runtime-db.test.mjs test/mailbox.test.mjs test/dispatcher.test.mjs test/scheduler.test.mjs test/context.test.mjs test/capabilities.test.mjs test/events.test.mjs test/tools.test.mjs test/ledger.test.mjs test/task-budget.test.mjs test/orchestration.test.mjs"
+    "test": "node --test test/durable.test.mjs test/stress.test.mjs test/runtime-v2.test.mjs test/job-registry.test.mjs test/inbox.test.mjs test/outbox.test.mjs test/runtime-db.test.mjs test/mailbox.test.mjs test/dispatcher.test.mjs test/scheduler.test.mjs test/context.test.mjs test/capabilities.test.mjs test/events.test.mjs test/tools.test.mjs test/ledger.test.mjs test/task-budget.test.mjs test/orchestration.test.mjs test/ui.test.mjs"
   },
   "author": "Giliarde",
   "contributors": [
