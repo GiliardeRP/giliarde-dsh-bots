@@ -42,8 +42,9 @@ window.__ModuleLoader__.load({
 .bots-col{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1}
 .bots-sidebar{width:310px;min-width:260px;max-width:38%;border-right:.5px solid var(--dsw-alias-border-l2,#e5e7eb);display:flex;flex-direction:column;min-height:0}
 .bots-list{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px;min-height:0;flex:1}
-.bots-sidebar-footer{margin-top:auto;padding:10px 14px 12px;border-top:1px solid var(--b-line2);display:flex;flex-direction:column;gap:1px;font-size:10.5px;line-height:1.45;color:var(--b-text-3);background:rgba(0,0,0,.08)}
-.bots-sidebar-footer a{color:var(--b-text-2);text-decoration:none;width:fit-content}
+.bots-sidebar-footer{margin-top:auto;min-height:var(--bots-composer-h,108px);padding:14px 16px;border-top:1px solid var(--b-line2);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;text-align:center;font-family:var(--font-ui);line-height:1.5;color:var(--b-text-3);background:rgba(9,13,20,.86);backdrop-filter:blur(18px)}
+.bots-sidebar-version{font-size:var(--fs-xs,12px);font-weight:500;letter-spacing:.01em;color:var(--b-text-2)}
+.bots-sidebar-footer a{font-size:11px;font-weight:400;color:var(--b-text-3);text-decoration:none;width:fit-content;transition:color .16s ease}
 .bots-sidebar-footer a:hover{color:var(--b-accent);text-decoration:underline}
 .bots-listhead{display:flex;align-items:center;gap:8px;padding:10px 10px 6px;flex:0 0 auto}
 .bots-search{flex:1;min-width:0;border:.5px solid var(--dsw-alias-border-l3,#d1d5db);background:var(--dsw-alias-bg-layer-2,#f9fafb);border-radius:8px;padding:6px 9px;font:inherit;font-size:12px;color:inherit;outline:none}
@@ -1484,6 +1485,20 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (reply && ref.current) ref.current.focus()
       }, [reply])
+      useEffect(() => {
+        const el = boxRef.current
+        if (!el) return
+        const root = el.closest('.bots-root')
+        const sync = () => root?.style.setProperty('--bots-composer-h', `${Math.ceil(el.getBoundingClientRect().height)}px`)
+        sync()
+        if (typeof ResizeObserver === 'undefined') {
+          window.addEventListener('resize', sync)
+          return () => window.removeEventListener('resize', sync)
+        }
+        const observer = new ResizeObserver(sync)
+        observer.observe(el)
+        return () => observer.disconnect()
+      }, [])
       const mentionOptionsList = (mentionOptions ?? []).map((item) => typeof item === 'string' ? { name: item } : item)
       const mentionMatch = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u.exec(text)
       const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null
@@ -2984,7 +2999,7 @@ window.__ModuleLoader__.load({
           })
         ),
         h('div', { className: 'bots-sidebar-footer' },
-          h('span', null, `DSH Bots · v${state.version ?? PLUGIN_VERSION}`),
+          h('span', { className: 'bots-sidebar-version' }, `DSH Bots · v${state.version ?? PLUGIN_VERSION}`),
           h('a', { href: 'https://www.linkedin.com/in/giliarde-reis-pereira/', target: '_blank', rel: 'noopener noreferrer' }, 'by Giliarde Reis Pereira')
         )
       )

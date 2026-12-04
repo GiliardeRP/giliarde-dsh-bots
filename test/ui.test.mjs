@@ -9,6 +9,9 @@ test('sidebar tem versão carregada e autoria com LinkedIn', async () => {
   assert.match(source, /by Giliarde Reis Pereira/)
   assert.match(source, /https:\/\/www\.linkedin\.com\/in\/giliarde-reis-pereira\//)
   assert.match(source, /target: '_blank'/)
+  assert.match(source, /min-height:var\(--bots-composer-h,108px\)/)
+  assert.match(source, /text-align:center/)
+  assert.match(source, /setProperty\('--bots-composer-h'/)
 })
 
 test('interface não depende de botão manual de recarga no topo', async () => {
