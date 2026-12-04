@@ -13,6 +13,7 @@ Baseline: backend 1.9.2 + frontend híbrido, branch `feat/runtime-v2`.
 - Etapa 7 (`v2.7.0`): `read_many` em lote; locks justos por arquivo (`fileLockTimeoutMs`), escrita e edição atômicas por rename; compactação determinística do contexto antigo em `summary`, mantendo os últimos 8 passos.
 - Etapa 8 (`v2.8.0`): ledger persistente de projetos/tarefas/dependências derivado dos jobs interbot; métricas JSON e Prometheus; relatório de auditoria; aba Runtime com projetos, tarefas, dependências e download do relatório.
 - Etapa 9 (`v2.9.0`): orçamento durável por tarefa compartilhado pela árvore de agentes; estimativa adaptativa; extensão automática com progresso e limite absoluto; pausa/retomada em `partial`/`waiting`; hierarquia dinâmica sem papel permanente; detector de estagnação por assinatura/erro; estados `waiting`/`partial`; API e UI de tarefas e orçamento.
+- `v2.9.1`: versão carregada exposta pelo backend e exibida na sidebar; autoria com LinkedIn; atualização automática por SSE/heartbeat e reconciliação; remoção dos botões manuais de recarga; rodapé alinhado ao composer do chat.
 
 ## Orçamento por tarefa (v2.9)
 
