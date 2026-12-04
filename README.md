@@ -20,6 +20,16 @@ por `Xtigervnc + XFCE`.
 O relatório de entrega, evidências e limitações está em
 [`docs/RELATORIO.md`](docs/RELATORIO.md).
 
+## Novidades 2.9.1
+
+- **versão real na sidebar**: rodapé com a versão carregada pelo backend, não apenas a versão do `package.json` em disco;
+- **autoria**: link para o LinkedIn de Giliarde Reis Pereira, aberto em nova aba;
+- **atualização automática**: a UI reconcilia dados ao reconectar, ao voltar para a aba e periodicamente; o SSE ganhou heartbeat;
+- **sem recarga manual**: removidos os botões de “Recarregar”/“Atualizar” do topo, Runtime e Auditoria;
+- **status sem falso “desatualizado”**: o indicador usa a conexão real, sem exigir acompanhamento manual;
+- **rodapé alinhado ao chat**: altura acompanha o composer via `ResizeObserver`, com a mesma borda, fundo e blur, criando continuidade visual;
+- **atualização separada de reinício**: recarregar dados é automático; reiniciar o processo continua sendo operação do serviço/systemd.
+
 ## Novidades 2.9
 
 - **orçamento por tarefa** compartilhado por toda a árvore de agentes: tokens, chamadas de modelo, ferramentas de trabalho, custo, tempo ativo/espera, tentativas e agentes;
